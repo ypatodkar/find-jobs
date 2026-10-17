@@ -20,6 +20,9 @@
 // still read and set a value the way they always have (#list-role input[value=…]):
 // clicking it is clicking the row.
 //
+// `counts` gives null while only part of the list has loaded; the menu says so, and
+// fills in when the rest arrives.
+//
 // `inline` (the phone sheet) opens the list in place under the trigger instead of in a
 // popover, so nothing floats over the sheet and opening it doesn't summon the keyboard.
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -97,7 +100,7 @@ export default function FilterPicker({ dim, selected, counts, onChange, inline =
   // Ordinal filters (size, seniority, career) keep their own scale; the rest lead with
   // what is selected, then by number of roles.
   const sortEntries = () => {
-    const m = new Map(counts());
+    const m = new Map(counts() || []);
     chosen.forEach((v) => { if (!m.has(v)) m.set(v, 0); });
     const rank = dim.order ? (v) => { const i = dim.order.indexOf(v); return i < 0 ? Infinity : i; } : null;
     return [...m.keys()].sort((a, b) => {
@@ -127,7 +130,11 @@ export default function FilterPicker({ dim, selected, counts, onChange, inline =
   };
   const onQuery = (value) => { setQuery(value); reorder(value); };
 
-  const current = open ? new Map(counts()) : new Map();
+  const live = open ? counts() : null;
+  const ready = !open || live !== null;
+  // A menu opened before the whole list was in gets its options once it is.
+  useEffect(() => { if (open && ready) reorder(query); }, [ready]); // eslint-disable-line react-hooks/exhaustive-deps
+  const current = new Map(live || []);
   const q = query.trim().toLowerCase();
   const matching = matchesFor(order, query);
   const capped = !q && order.length > MAX_OPTIONS;
@@ -147,7 +154,7 @@ export default function FilterPicker({ dim, selected, counts, onChange, inline =
   };
   const toggle = (v, on) => {
     if (!dim.allChecked) return onChange(on ? [...selected, v] : selected.filter((x) => x !== v));
-    const options = [...new Map(counts()).keys()];
+    const options = [...new Map(counts() || []).keys()];
     const next = all ? options.filter((x) => x !== v) : on ? [...selected, v] : selected.filter((x) => x !== v);
     onChange(options.every((x) => next.includes(x)) ? [] : next);
   };
@@ -212,7 +219,7 @@ export default function FilterPicker({ dim, selected, counts, onChange, inline =
           })}
         </div>
         {visible.length ? null : (
-          <p className="px-3 py-6 text-center text-sm text-muted-foreground">{query ? `No match for “${query}”.` : "Nothing left under the current filters."}</p>
+          <p className="px-3 py-6 text-center text-sm text-muted-foreground">{!ready ? "Loading roles…" : query ? `No match for “${query}”.` : "Nothing left under the current filters."}</p>
         )}
         {capped ? <p className="px-3 pt-1 pb-2 text-xs text-muted-foreground">Top {MAX_OPTIONS} of {order.length} — search to find the rest.</p> : null}
       </CommandList>

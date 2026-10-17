@@ -10,6 +10,8 @@
 //
 //   dist/api/results.json
 //   dist/api/all-jobs.json
+//   dist/api/jobs-recent.json  (the same list in two pieces, newest first)
+//   dist/api/jobs-rest.json
 //   dist/api/in/all-jobs.json    (the India list, in.html)
 //   dist/api/firm/<id>.json      (one per firm, including the unscrapeable ones)
 //   dist/api/desc/<shard>.json   (job descriptions, a few per file; see shared/description.js)
@@ -18,7 +20,7 @@ const fs = require("fs");
 const fsp = require("fs/promises");
 const path = require("path");
 const { BOARDS } = require("../scraper/boards");
-const { resultsPayload, allJobsPayload, firmPayload } = require("../scraper/pipeline");
+const { resultsPayload, allJobsPayload, splitJobsPayload, firmPayload } = require("../scraper/pipeline");
 const { groupByShard } = require("../shared/description");
 
 const ROOT = path.join(__dirname, "..");
@@ -75,7 +77,13 @@ async function main() {
     : null;
   let bytes = 0;
   bytes += await writeJson("api/results.json", resultsPayload(data));
-  bytes += await writeJson("api/all-jobs.json", allJobsPayload(data, described));
+  const allJobs = allJobsPayload(data, described);
+  // The US page loads the list as two pieces, newest first (see splitJobsPayload);
+  // all-jobs.json is what it falls back to.
+  const { recent, rest } = splitJobsPayload(allJobs, { version: data.scrapedAt });
+  bytes += await writeJson("api/jobs-recent.json", recent);
+  bytes += await writeJson("api/jobs-rest.json", rest);
+  bytes += await writeJson("api/all-jobs.json", allJobs);
   bytes += await writeJson("api/in/all-jobs.json", allJobsPayload(data, described, "IN"));
 
   let firmCount = 0;

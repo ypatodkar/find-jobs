@@ -18,7 +18,7 @@ import { Featured } from "../components/HeaderExtras.jsx";
 import JobsWorkspace from "../JobsWorkspace.jsx";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { CONTAINER } from "../lib/layout.js";
-import { loadJobs } from "../lib/jobs.js";
+import { loadJobsInPieces } from "../lib/jobs.js";
 
 // The page's footer blocks: a heading and a paragraph each (SiteFooter adds the rest).
 const FOOT_H = "mb-2 text-sm font-medium text-foreground";
@@ -63,8 +63,9 @@ export function Intro({ children }) {
 
 export default function AllJobs() {
   const [jobs, setJobs] = useState(null);
+  const [preview, setPreview] = useState(null); // the newest piece, until the rest lands
   const [error, setError] = useState(null);
-  useEffect(() => { loadJobs().then(setJobs, setError); }, []);
+  useEffect(() => { loadJobsInPieces(setPreview).then(setJobs, setError); }, []);
   const empty = !!error || (jobs && !jobs.length);
   const multi = useMemo(() => (jobs ? jobs.filter((j) => (j.firms || []).length > 1).length : 0), [jobs]);
 
@@ -88,7 +89,7 @@ export default function AllJobs() {
         </div>
       ) : (
         // `jobs` is null while they load; the workspace shows its own loading rows.
-        <JobsWorkspace jobs={jobs} showFirms intro={intro} />
+        <JobsWorkspace jobs={jobs} preview={preview} showFirms intro={intro} />
       )}
       <SiteFooter>
         <section>
