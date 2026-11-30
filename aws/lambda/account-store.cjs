@@ -100,7 +100,7 @@ function createAccountStore(pool) {
     const filters = await q(client, "SELECT items FROM account_filters WHERE account_id = $1", [accountId]);
     const saved = await q(client, "SELECT items FROM account_saved WHERE account_id = $1", [accountId]);
     return {
-      seen: Object.fromEntries(seen.rows.map((r) => [r.job_id, Number(r.ts)])),
+      seenJobs: Object.fromEntries(seen.rows.map((r) => [r.job_id, Number(r.ts)])),
       filters: filters.rows.length ? filters.rows[0].items : null,
       saved: saved.rows.length ? saved.rows[0].items : null,
     };
