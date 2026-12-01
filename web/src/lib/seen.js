@@ -48,7 +48,7 @@ export const seenStore = {
     const ts = Date.now();
     save({ ...snapshot, [id]: ts });
     // lib/auth.js listens and copies it to a signed-in account.
-    try { dispatchEvent(new CustomEvent("seen-change", { detail: { id, ts } })); } catch { /* no DOM */ }
+    try { dispatchEvent(new CustomEvent("job-opened", { detail: { id, ts } })); } catch { /* no DOM */ }
     return true;
   },
   /** Add an account's history, keeping the earliest time each role was opened. */
