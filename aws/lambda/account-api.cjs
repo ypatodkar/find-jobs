@@ -18,6 +18,7 @@ function createAccountApi({ getDescription, env = process.env }) {
   let pool = null;
   let store = null;
   let accounts = null;
+  // Share a lazily initialized database pool across the account API stores.
   const db = () => pool || (pool = poolFromEnv(env));
   const matchStore = () => store || (store = createStore(db()));
   const accountStore = () => accounts || (accounts = createAccountStore(db()));
