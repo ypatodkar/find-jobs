@@ -59,6 +59,7 @@
       });
       if (tagsOnly && !location.hash) {
         var c = localStorage.getItem("vc-directory-country");
+        if (c !== "US" && c !== "IN") c = null;
         if (!c && /^Asia\/(Kolkata|Calcutta)$/.test(Intl.DateTimeFormat().resolvedOptions().timeZone || "")) {
           var used = ["vc-directory-visitor", "vc-directory-seen", "vc-directory-filters", "vc-directory-liked",
             "vc-directory-theme", "find-jobs-saved", "find-jobs-column-ratio"].some(function (k) { return localStorage.getItem(k) != null; });
