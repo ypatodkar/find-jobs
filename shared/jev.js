@@ -35,6 +35,8 @@ const DESCRIPTION_BYTES = 20000;
 // bullet lines) is never cut: a resume longer than this is still read in full, only
 // its quotes come from the first 100 lines.
 const MAX_RESUME_LINES = 100;
+const FALLBACK_BATCH_SIZE = 6; // Six requirements are twelve paired questions.
+const ASSESSMENT_TIMEOUT_MS = 60000; // Leave the 90s Lambda time to save or refund.
 const MIN_EVIDENCE = 0.4;      // below this, a chosen resume line is not shown as evidence
 const HARD = 0.7;              // a contradiction counts only when both answers are this sure
 const MAX_CONTRADICTIONS = 0.25;
@@ -213,7 +215,35 @@ async function assess(resume, job, options = {}) {
   if (!key) throw fail(503, "Resume matching is not configured on this server.");
   const request = requestFor(resume, job, options.model || MODEL);
   if (!request.items.length) throw fail(422, "No requirements could be found in this job's description to compare against.");
-  return parseAssessment(await post(request.body, { ...options, apiKey: key }), request);
+  const settings = { ...options, apiKey: key, signal: AbortSignal.timeout(ASSESSMENT_TIMEOUT_MS) };
+  const answers = {};
+
+  async function collect(items) {
+    const questions = {};
+    for (const { id } of items) {
+      for (const name of ["c_" + id, "e_" + id]) questions[name] = request.body.questions[name];
+    }
+    const release = options.reserveModelCall?.();
+    let result;
+    try {
+      result = await post({ ...request.body, questions }, settings);
+    } catch (error) {
+      release?.();
+      if (error.providerCode !== "max_tokens_exceeded" || items.length === 1) throw error;
+      const size = Math.min(FALLBACK_BATCH_SIZE, Math.ceil(items.length / 2));
+      for (let start = 0; start < items.length; start += size) {
+        await collect(items.slice(start, start + size));
+      }
+      return;
+    }
+    if (result?.model !== request.body.model || !result.answers) {
+      throw fail(502, "The matching service returned an unexpected model or assessment.");
+    }
+    for (const name of Object.keys(questions)) answers[name] = result.answers[name];
+  }
+
+  await collect(request.items);
+  return parseAssessment({ model: request.body.model, answers }, request);
 }
 
 /**
@@ -228,11 +258,12 @@ async function post(body, options = {}) {
   // say "the same request will work shortly".
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
+      const timeout = AbortSignal.timeout(options.timeoutMs || 30000);
       response = await fetcher(ENDPOINT, {
         method: "POST",
         headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(options.timeoutMs || 30000),
+        signal: options.signal ? AbortSignal.any([timeout, options.signal]) : timeout,
         redirect: "error",
       });
     } catch (error) {
@@ -245,6 +276,16 @@ async function post(body, options = {}) {
     await new Promise((resolve) => setTimeout(resolve, delay));
   }
   if (!response.ok) {
+    if (response.status === 400) {
+      // Only the typed context-limit rejection can be retried with fewer questions.
+      // Provider error bodies can quote submitted text. Do not log or forward them.
+      const detail = await response.json().catch(() => null);
+      if (detail?.detail?.error_type === "max_tokens_exceeded") {
+        throw Object.assign(fail(422, "The resume and job description exceed the matching service’s input limit."), {
+          providerCode: "max_tokens_exceeded",
+        });
+      }
+    }
     if ([401, 403].includes(response.status)) throw fail(503, "The matching service rejected the server's key.");
     if (response.status === 429) throw fail(429, "The matching service is rate limiting. Please try again shortly.");
     if (response.status === 529) throw fail(503, "The matching service is overloaded. Please try again shortly.");

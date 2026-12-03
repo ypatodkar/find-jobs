@@ -69,6 +69,18 @@ function createAccountApi({ getDescription, env = process.env }) {
     return account;
   }
 
+  // Batches share one user check, but each successful model call uses an hourly slot.
+  function reserveModelCall() {
+    const hour = Math.floor(Date.now() / 3600000);
+    if (budget.hour !== hour) budget = { hour, used: 0 };
+    if (budget.used >= (Number(env.MATCH_HOURLY_BUDGET) || 200)) {
+      throw httpError(429, "The hourly limit for resume matching has been reached. Please try again later.");
+    }
+    const reserved = budget;
+    reserved.used++;
+    return () => { reserved.used--; };
+  }
+
   async function handleMatch(account, body) {
     const resumeId = body?.resume_id;
     const jobId = typeof body?.job_id === "string" ? body.job_id : "";
@@ -85,25 +97,16 @@ function createAccountApi({ getDescription, env = process.env }) {
     if (!env.TYPESAFE_API_KEY) throw httpError(503, "Resume matching is not configured on this server.");
     if (toPlainText(job.html).length < 80) throw httpError(422, "This job has no description to compare against.");
 
-    // A ceiling on paid calls per clock hour, so a stuck loop or a busy afternoon cannot
-    // run the bill up. Stored scores above do not count against it.
-    const hour = Math.floor(Date.now() / 3600000);
-    if (budget.hour !== hour) budget = { hour, used: 0 };
-    const limit = Number(env.MATCH_HOURLY_BUDGET) || 200;
-    if (budget.used >= limit) throw httpError(429, "The hourly limit for resume matching has been reached. Please try again later.");
-
     // This person's daily allowance (usage-store.cjs): throws 429 "daily_limit" when it
     // is used up, which the page answers with the feedback form. A failed model call
     // gives the check back, so an outage never eats anyone's allowance. Accounts listed
     // in MATCH_UNLIMITED_EMAILS are counted but never refused.
     const allowance = await usageStore().take(account.id, Date.now(), { unlimited: isUnlimited(account, env) });
-    budget.used++;
     let assessment;
     try {
-      assessment = await jev.assess(resume, { job_id: jobId, title, html: job.html });
+      assessment = await jev.assess(resume, { job_id: jobId, title, html: job.html }, { reserveModelCall });
     } catch (err) {
       await usageStore().refund(account.id).catch(() => {});
-      budget.used = Math.max(0, budget.used - 1);
       throw err;
     }
     const saved = await store.saveMatch(resumeId, jobId, assessment, job.hash);
