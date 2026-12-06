@@ -129,6 +129,9 @@ a filtered list can be shared; saved filters can be shared as a `?f=` link.
    are fetched directly on every scheduled run. A successful empty response removes
    old jobs but retains the company. Failed or malformed responses retain jobs and
    descriptions with their original `lastVerifiedAt` and `stale: true`.
+   When a board provides an ETag, the next refresh sends it back. A 304 response
+   verifies the saved listings without downloading the feed again. Each board gets
+   a full download at least weekly, and sooner if the parser or its inputs change.
 3. **Careers resolution and repair** (`scraper/careers.js`): new unresolved companies
    follow website/careers links to supported boards. After three consecutive ATS
    failures, a replacement is tried and must return a valid API response before it
@@ -202,6 +205,20 @@ visited with `?upload=files`, while it is tried out.
 Clicks, likes, feedback and saved-filter reports go to the same Lambda's analytics
 routes and Postgres. `node scripts/stats.js` reports on them (it reads the database
 credentials from the Lambda's configuration, so it runs from an allowed IP).
+
+## Reviewing company suggestions
+
+Visitors can write a suggestion in one field, including a company name, website, or careers link
+beside the All jobs / Companies tabs. Signed-out visitors can submit. [View the form](docs/company-suggestion.png).
+With PostgreSQL connection settings for the portal, read the newest suggestions first:
+
+```sh
+psql -X -x -f scripts/company-suggestions.sql
+```
+
+The private report includes the original inputs, submission time, browser and page
+context, approximate country when supplied by the edge, and the account name and email
+for signed-in submissions. Review submissions before adding a company to the registry.
 
 ## Releasing the API
 
