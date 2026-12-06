@@ -69,7 +69,7 @@ function createAccountApi({ getDescription, env = process.env }) {
     return account;
   }
 
-  async function handleMatch(account, body) {
+  async function handleMatch(account, body, requestId) {
     const resumeId = body?.resume_id;
     const jobId = typeof body?.job_id === "string" ? body.job_id : "";
     const title = typeof body?.title === "string" ? body.title.slice(0, 300) : "";
@@ -96,13 +96,14 @@ function createAccountApi({ getDescription, env = process.env }) {
     // is used up, which the page answers with the feedback form. A failed model call
     // gives the check back, so an outage never eats anyone's allowance. Accounts listed
     // in MATCH_UNLIMITED_EMAILS are counted but never refused.
-    const allowance = await usageStore().take(account.id, Date.now(), { unlimited: isUnlimited(account, env) });
+    const chargedAt = Date.now();
+    const allowance = await usageStore().take(account.id, chargedAt, { unlimited: isUnlimited(account, env) });
     budget.used++;
     let assessment;
     try {
-      assessment = await jev.assess(resume, { job_id: jobId, title, html: job.html });
+      assessment = await jev.assess(resume, { job_id: jobId, title, html: job.html }, { requestId });
     } catch (err) {
-      await usageStore().refund(account.id).catch(() => {});
+      await usageStore().refund(account.id, chargedAt).catch(() => {});
       budget.used = Math.max(0, budget.used - 1);
       throw err;
     }
@@ -228,7 +229,7 @@ function createAccountApi({ getDescription, env = process.env }) {
     if (route === "/api/match/feedback" && m === "POST") {
       return [200, { feedback: await matchStore().reviewMatch(account.id, await readBody(req)) }];
     }
-    if (route === "/api/match" && m === "POST") return [200, await handleMatch(account, await readBody(req))];
+    if (route === "/api/match" && m === "POST") return [200, await handleMatch(account, await readBody(req), req.requestId)];
     throw httpError(404, "Not found.");
   }
 
