@@ -96,13 +96,15 @@ test('failed assessments distinguish token limits and identify a known posting w
   ]) {
     const c = capture({ fetch: async () => new Response(raw, { status: 400 }) });
     await assert.rejects(assess('DO_NOT_LOG_RESUME: Built production services in Python.', job, c.options), { status: 502 });
-    const failure = c.events.at(-1);
-    assert.equal(failure.event, 'jev_assessment_failed');
-    assert.equal(failure.category, expected);
+    await new Promise(resolve => setImmediate(resolve));
+    const failure = c.events.find(e => e.event === 'jev_assessment_failed');
+    assert.equal(failure.category, 'provider_http');
     assert.equal(failure.jobFingerprint, fingerprint);
     assert.equal(failure.requirementCount, 1);
     assert.equal(failure.passageCount, 1);
-    assert.equal(c.events.find(e => e.event === 'jev_request_failed').category, expected);
+    const diagnostic = c.events.find(e => e.event === 'jev_provider_diagnostic');
+    assert.equal(diagnostic?.category ?? failure.category, expected);
+    assert.ok(!diagnostic || diagnostic.callId === failure.callId);
     checkPrivacy(c.events);
   }
 });
@@ -117,10 +119,13 @@ test('transport errors after HTTP 200 are distinguished from JSON syntax errors'
 });
 
 test('a stalled 400 diagnostic body is cancelled before the provider request deadline', { timeout: 3000 }, async () => {
-  let cancelled = false;
-  const stream = new ReadableStream({ cancel() { cancelled = true; } });
+  let notifyCancel;
+  const cancelled = new Promise(resolve => { notifyCancel = resolve; });
+  let pending = true;
+  const stream = new ReadableStream({ cancel() { pending = false; notifyCancel(); } });
   const c = capture({ fetch: async () => new Response(stream, { status: 400 }) });
   await assert.rejects(post(body, c.options), { status: 502 });
-  assert.equal(cancelled, true);
+  assert.equal(pending, true, "quota recovery starts before diagnostic cleanup");
+  await cancelled;
   assert.equal(c.events.at(-1).category, 'provider_http');
 });

@@ -315,7 +315,10 @@ async function post(body, options = {}) {
       category = [401, 403].includes(response.status) ? "authentication" : response.status === 429 ? "rate_limit" : response.status === 529 ? "overloaded" : "provider_http";
       if (response.status === 400) {
         // Never log arbitrary provider fields: error bodies can echo the submitted text.
-        if (await tokenLimitResponse(response)) category = "max_tokens_exceeded";
+        // Diagnostic-only work must never delay the error or its allowance refund.
+        void tokenLimitResponse(response).then(limited => {
+          if (limited) emit("jev_provider_diagnostic", { httpStatus: 400, category: "max_tokens_exceeded" });
+        }).catch(() => {});
       }
       if ([401, 403].includes(response.status)) throw fail(503, "The matching service rejected the server's key.");
       if (response.status === 429) throw fail(429, "The matching service is rate limiting. Please try again shortly.");

@@ -25,8 +25,12 @@ An analysis that calls Jev also records:
 request and the response's existing `x-amzn-requestid` header. Scraper calls use the
 same Jev request logs in GitHub Actions, but have no Lambda request ID.
 
+A `jev_provider_diagnostic` event can confirm `max_tokens_exceeded` after the
+HTTP 400 failure. Correlate it by call ID. This diagnostic is best effort, and
+quota recovery proceeds immediately even if the response body stalls.
+
 Categories distinguish timeout, network, authentication, rate_limit, overloaded,
-max_tokens_exceeded (a confirmed provider input limit), provider_http, invalid_json, invalid_assessment, no_requirements, not_configured,
+provider_http, invalid_json, invalid_assessment, no_requirements, not_configured,
 request_preparation, and unexpected failures. The absence of Jev events does not
 prove a model outage: inspect the API outcome for authentication/validation errors
 or a cached result, and check whether the request reached Lambda at all.
