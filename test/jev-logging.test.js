@@ -84,3 +84,25 @@ test('malformed JSON is distinguishable from an invalid assessment', async () =>
 test('logging failure cannot fail an otherwise successful request', async () => {
   assert.deepEqual(await post(body, { apiKey: secret, fetch: async () => new Response('{}'), log: () => { throw new Error('broken logger'); } }), {});
 });
+
+test('failed assessments distinguish token limits and identify a known posting without logging input', async () => {
+  const job = { job_id: 'DO_NOT_LOG_JOB_ID', title: 'DO_NOT_LOG_JOB', html: '<h2>Requirements</h2><ul><li>Experience building production services in Python.</li></ul>' };
+  const { createHash } = require('node:crypto');
+  const fingerprint = createHash('sha256').update(job.job_id).digest('hex').slice(0, 16);
+  for (const [raw, expected] of [
+    [JSON.stringify({ detail: { error_type: 'max_tokens_exceeded', message: 'DO_NOT_LOG_PROVIDER' } }), 'max_tokens_exceeded'],
+    [JSON.stringify({ detail: { error_type: 'DO_NOT_LOG_UNKNOWN' } }), 'provider_http'],
+    ['DO_NOT_LOG_INVALID_JSON', 'provider_http'],
+  ]) {
+    const c = capture({ fetch: async () => new Response(raw, { status: 400 }) });
+    await assert.rejects(assess('DO_NOT_LOG_RESUME: Built production services in Python.', job, c.options), { status: 502 });
+    const failure = c.events.at(-1);
+    assert.equal(failure.event, 'jev_assessment_failed');
+    assert.equal(failure.category, expected);
+    assert.equal(failure.jobFingerprint, fingerprint);
+    assert.equal(failure.requirementCount, 1);
+    assert.equal(failure.passageCount, 1);
+    assert.equal(c.events.find(e => e.event === 'jev_request_failed').category, expected);
+    checkPrivacy(c.events);
+  }
+});

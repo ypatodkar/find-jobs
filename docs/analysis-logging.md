@@ -26,10 +26,14 @@ request and the response's existing `x-amzn-requestid` header. Scraper calls use
 same Jev request logs in GitHub Actions, but have no Lambda request ID.
 
 Categories distinguish timeout, network, authentication, rate_limit, overloaded,
-provider_http, invalid_json, invalid_assessment, no_requirements, not_configured,
+max_tokens_exceeded (a confirmed provider input limit), provider_http, invalid_json, invalid_assessment, no_requirements, not_configured,
 request_preparation, and unexpected failures. The absence of Jev events does not
 prove a model outage: inspect the API outcome for authentication/validation errors
 or a cached result, and check whether the request reached Lambda at all.
+
+Failed assessments include requirement and résumé passage counts when the request was prepared.
+To match a known public posting, compare the first 16 hex characters of the SHA-256
+digest of its exact job ID (UTF-8, no trailing newline) with `jobFingerprint`.
 
 The new structured events do not include resumes, job text, prompts, provider
 responses, API keys, cookies, account IDs, scores, or raw provider error messages.

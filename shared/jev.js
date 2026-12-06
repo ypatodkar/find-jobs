@@ -21,7 +21,7 @@
 
 const { extractRequirements } = require("./requirements");
 const { toPlainText } = require("./description");
-const { randomUUID } = require("node:crypto");
+const { createHash, randomUUID } = require("node:crypto");
 
 const MODEL = "jev-1.13.0";
 // v1 three overall scores; v2 added a strength line; v3 per-requirement findings;
@@ -225,10 +225,11 @@ async function assess(resume, job, options = {}) {
   const { callId, emit } = trace({ ...options, callId: randomUUID() });
   emit("jev_assessment_started");
   let category = "request_preparation";
+  let request;
   try {
     const key = options.apiKey || process.env.TYPESAFE_API_KEY;
     if (!key) { category = "not_configured"; throw fail(503, "Resume matching is not configured on this server."); }
-    const request = requestFor(resume, job, options.model || MODEL);
+    request = requestFor(resume, job, options.model || MODEL);
     if (!request.items.length) { category = "no_requirements"; throw fail(422, "No requirements could be found in this job's description to compare against."); }
     const result = await post(request.body, { ...options, apiKey: key, callId });
     category = "invalid_assessment";
@@ -236,7 +237,12 @@ async function assess(resume, job, options = {}) {
     emit("jev_assessment_completed", { durationMs: Date.now() - started });
     return assessment;
   } catch (error) {
-    emit("jev_assessment_failed", { durationMs: Date.now() - started, category: error.jevCategory || category, status: error.status || 500 });
+    emit("jev_assessment_failed", {
+      durationMs: Date.now() - started, category: error.jevCategory || category, status: error.status || 500,
+      jobFingerprint: typeof job?.job_id === "string" ? createHash("sha256").update(job.job_id).digest("hex").slice(0, 16) : null,
+      requirementCount: request?.items.length,
+      passageCount: request && Object.keys(request.resumePassages).length,
+    });
     throw error;
   }
 }
@@ -281,6 +287,11 @@ async function post(body, options = {}) {
     }
     if (!response.ok) {
       category = [401, 403].includes(response.status) ? "authentication" : response.status === 429 ? "rate_limit" : response.status === 529 ? "overloaded" : "provider_http";
+      if (response.status === 400) {
+        // Never log arbitrary provider fields: error bodies can echo the submitted text.
+        const detail = await response.json().catch(() => null);
+        if (detail?.detail?.error_type === "max_tokens_exceeded") category = "max_tokens_exceeded";
+      }
       if ([401, 403].includes(response.status)) throw fail(503, "The matching service rejected the server's key.");
       if (response.status === 429) throw fail(429, "The matching service is rate limiting. Please try again shortly.");
       if (response.status === 529) throw fail(503, "The matching service is overloaded. Please try again shortly.");
