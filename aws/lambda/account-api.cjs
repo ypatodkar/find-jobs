@@ -1,4 +1,5 @@
 // Shared authenticated API for the local dev server and the production Lambda.
+const { isDeepStrictEqual } = require('node:util');
 const { createStore, poolFromEnv } = require('./match-store.cjs');
 const { createAccountStore } = require('./account-store.cjs');
 const { createUsageStore, isUnlimited } = require('./usage-store.cjs');
@@ -72,7 +73,7 @@ function createAccountApi({ getDescription, env = process.env }) {
 
   function currentBudget() {
     const hour = Math.floor(Date.now() / 3600000);
-    if (budget?.hour !== hour) budget = { hour, used: 0, byAccount: new Map(), pendingSaves: new Map() };
+    if (budget?.hour !== hour) budget = { hour, used: 0, byAccount: new Map(), pendingSaves: new Map(), creditedVersions: new Set() };
     return budget;
   }
 
@@ -110,9 +111,28 @@ function createAccountApi({ getDescription, env = process.env }) {
 
     const key = JSON.stringify([account.id, resumeId, jobId, job.hash, title]);
     const currentVersion = { rubric: jev.RUBRIC_VERSION, descHash: job.hash };
-    if (!body.force && !currentBudget().pendingSaves.has(key)) {
+    function reconcileSavedVersion(stored, pending) {
+      if (!pending || stored.checkedAt < pending.checkedAt) return;
+      const bucket = currentBudget();
+      if (bucket.pendingSaves.get(key) !== pending) return;
+      const sameResult = stored.checkedAt === pending.checkedAt &&
+        Object.entries(pending.assessment).every(([field, value]) => isDeepStrictEqual(value, stored[field]));
+      // A newer durable version supersedes a lost acknowledgement. It can
+      // retire at most one ambiguous attempt, even across different titles.
+      const version = JSON.stringify([account.id, resumeId, jobId, stored.checkedAt]);
+      if (sameResult || (stored.checkedAt > pending.checkedAt && !bucket.creditedVersions.has(version))) {
+        if (!sameResult && pending.reservations.size) bucket.creditedVersions.add(version);
+        for (const release of pending.reservations) release();
+      }
+      bucket.pendingSaves.delete(key);
+    }
+    if (!body.force || currentBudget().pendingSaves.has(key)) {
       const stored = await store.getMatch(account.id, resumeId, jobId, currentVersion);
-      if (stored && !stored.stale) return stored;
+      const pending = currentBudget().pendingSaves.get(key);
+      if (stored && !stored.stale && (!body.force || (pending && stored.checkedAt >= pending.checkedAt))) {
+        reconcileSavedVersion(stored, pending);
+        return stored;
+      }
     }
     const resume = await store.body(account.id, resumeId); // also proves the resume is theirs
     if (!env.TYPESAFE_API_KEY) throw httpError(503, "Resume matching is not configured on this server.");
@@ -130,11 +150,13 @@ function createAccountApi({ getDescription, env = process.env }) {
         const saved = await store.saveMatch(resumeId, jobId, pending.assessment, job.hash, pending.checkedAt);
         if (saved) for (const release of pending.reservations) release();
         // Read the winner and its feedback, including when the original write
-        // committed but its acknowledgement was lost. A superseded result never
-        // returns its paid calls to the account.
+        // committed but its acknowledgement was lost.
         const current = await store.getMatch(account.id, resumeId, jobId, currentVersion);
+        if (current && !current.stale) {
+          reconcileSavedVersion(current, pending);
+          return current;
+        }
         currentBudget().pendingSaves.delete(key);
-        if (current && !current.stale) return current;
         throw httpError(409, "This analysis changed. Please try again.");
       }
       // Reserve before the daily debit, then hand the slot to Jev on its first call.

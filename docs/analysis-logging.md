@@ -45,14 +45,20 @@ can lead to smaller batches under the same request ID. Every HTTP-successful
 provider call, including one with an unreadable body, counts toward the
 per-instance hourly budget. Up to a rounded-up quarter of the hourly pool may
 be used by one account's unfinished work. Saving a result releases its account
-reservations. The shared pool still counts the accepted calls.
+reservations. If an early batch succeeds and a later one fails, those accepted
+calls remain attributed to the account until the next UTC hour. This can cause
+an HTTP 429 even when no analysis is running. The shared pool still counts
+all accepted calls.
 
 After a save failure, a retry can reuse the validated result on the same warm
 instance within the UTC hour. The account, active résumé, job ID, description
 hash and submitted title must match. This save-only retry checks ownership,
 preserves any newer saved analysis and feedback, and uses no daily check or
 model call. Changed inputs, a different instance or hourly rollover can require
-a fresh assessment, which needs daily allowance and hourly capacity.
+a fresh assessment, which needs daily allowance and hourly capacity. An ordinary
+retry serves a current stored match even during a write outage. A strictly
+newer saved version can clear one superseded attempt with a lost acknowledgement
+on this instance. Other unconfirmed attempts expire at the next UTC hour.
 
 The new structured events do not include resumes, job text, prompts, provider
 responses, API keys, cookies, account IDs, scores, or raw provider error messages.

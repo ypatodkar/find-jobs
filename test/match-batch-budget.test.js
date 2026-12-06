@@ -4,18 +4,19 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const { Readable } = require("node:stream");
 
-function fixture(assess, limit = 8, saveMatch = async () => ({ score: 50 })) {
+function fixture(assess, limit = 8, saveMatch = async () => ({ score: 50 }), getMatch = async () => ({ score: 50 })) {
   let now = Date.parse("2026-12-06T23:59:57Z");
   const charges = [], refunds = [];
   const modules = {
     "./match-store.cjs": { poolFromEnv: () => ({}), createStore: () => ({
-      body: async () => "fictional resume", saveMatch, getMatch: async () => ({ score: 50 }),
+      body: async () => "fictional resume", saveMatch, getMatch,
     }) },
     "./account-store.cjs": { createAccountStore: () => ({ fromSession: async id => ({ id }) }) },
     "./usage-store.cjs": { isUnlimited: () => false, createUsageStore: () => ({
       take: async (id, at) => { charges.push([id, at]); return {}; },
       refund: async (id, at) => { refunds.push([id, at]); },
     }) },
+    "node:util": require("node:util"),
     "./google-id.cjs": {}, "./file-store.cjs": {},
     "../../shared/description": { toPlainText: html => html },
     "../../shared/jev": { assess: (_resume, _job, opts) => assess(opts.reserveModelCall) },
@@ -28,8 +29,8 @@ function fixture(assess, limit = 8, saveMatch = async () => ({ score: 50 })) {
   });
   return {
     charges, refunds, advance: ms => { now += ms; },
-    run: (id, jobId = "example") => {
-      const req = Readable.from([Buffer.from(JSON.stringify({ job_id: jobId, resume_id: "resume", force: true }))]);
+    run: (id, jobId = "example", force = true, title = "") => {
+      const req = Readable.from([Buffer.from(JSON.stringify({ job_id: jobId, resume_id: "resume", force, title }))]);
       req.headers = { cookie: "fj_session=" + id, "content-type": "application/json" };
       req.method = "POST";
       return api.handle(req, "/api/match", new URLSearchParams());
@@ -113,4 +114,37 @@ test("undecodable initial provider successes also exhaust an account's unfinishe
   await assert.rejects(f.run("b"), /unreadable response/);
   assert.deepEqual(f.charges, f.refunds);
   assert.equal(f.charges.length, 2);
+});
+
+test("readable matches recover lost acknowledgements during a write outage", async () => {
+  for (const newer of [false, true]) {
+    let stored, writes = 0;
+    const f = fixture(reserve => { reserve(false); return { score: 50 }; }, 4, async (_r, _j, result, _h, at) => {
+      writes++;
+      stored = { ...result, checkedAt: at + Number(newer), feedback: { rating: "up" } };
+      throw new Error("write acknowledgement lost");
+    }, async () => stored);
+    await assert.rejects(f.run("a"), /acknowledgement lost/);
+    const [status, recovered] = await f.run("a", "example", false);
+    assert.equal(status, 200);
+    assert.deepEqual(recovered.feedback, { rating: "up" });
+    assert.equal(writes, 1);
+    assert.equal(f.charges.length, 1);
+    await assert.rejects(f.run("a", "other"), /acknowledgement lost/);
+  }
+});
+
+test("one newer version settles at most one superseded attempt", async () => {
+  let winner = null;
+  const f = fixture(reserve => { reserve(false); return { score: 60 }; }, 8,
+    async () => { throw new Error("write failed"); }, async () => winner);
+  for (const title of ["First title", "Second title"]) {
+    await assert.rejects(f.run("a", "example", true, title), /write failed/);
+  }
+  winner = { score: 70, checkedAt: Date.parse("2026-12-06T23:59:58Z") };
+  for (const title of ["First title", "Second title"]) {
+    assert.equal((await f.run("a", "example", false, title))[1].score, 70);
+  }
+  await assert.rejects(f.run("a", "third"), /write failed/);
+  await assert.rejects(f.run("a", "fourth"), { status: 429 });
 });
