@@ -4,12 +4,12 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const { Readable } = require("node:stream");
 
-function fixture(assess, limit = 8) {
+function fixture(assess, limit = 8, saveMatch = async () => ({ score: 50 })) {
   let now = Date.parse("2026-12-06T23:59:57Z");
   const charges = [], refunds = [];
   const modules = {
     "./match-store.cjs": { poolFromEnv: () => ({}), createStore: () => ({
-      body: async () => "fictional resume", saveMatch: async () => ({ score: 50 }),
+      body: async () => "fictional resume", saveMatch,
     }) },
     "./account-store.cjs": { createAccountStore: () => ({ fromSession: async id => ({ id }) }) },
     "./usage-store.cjs": { isUnlimited: () => false, createUsageStore: () => ({
@@ -60,4 +60,18 @@ test("a failure across UTC midnight refunds the exact original debit", async () 
   await assert.rejects(f.run("midnight"), /provider timeout/);
   assert.deepEqual(f.refunds, [["midnight", Date.parse("2026-12-06T23:59:57Z")]]);
   assert.deepEqual(f.refunds, f.charges);
+});
+
+test("a save failure refunds the original day and frees only the account slots", async () => {
+  let unavailable = true;
+  const f = fixture(reserve => { reserve(true); return {}; }, 2, async () => {
+    if (unavailable) throw new Error("save failed");
+    return { score: 50 };
+  });
+  await assert.rejects(f.run("a"), /save failed/);
+  assert.deepEqual(f.refunds, f.charges);
+  unavailable = false;
+  assert.equal((await f.run("a"))[0], 200);
+  await assert.rejects(f.run("b"), { status: 429 });
+  assert.equal(f.refunds.length, 2);
 });

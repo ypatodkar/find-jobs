@@ -120,19 +120,18 @@ function createAccountApi({ getDescription, env = process.env }) {
     const chargedAt = Date.now();
     const allowance = await usageStore().take(account.id, chargedAt, { unlimited: isUnlimited(account, env) });
     const fallbackReservations = new Set();
-    let assessment;
     try {
-      assessment = await jev.assess(resume, { job_id: jobId, title, html: job.html }, {
+      const assessment = await jev.assess(resume, { job_id: jobId, title, html: job.html }, {
         requestId,
         reserveModelCall: fallback => reserveModelCall(account.id, fallback ? fallbackReservations : null),
       });
+      for (const release of fallbackReservations) release();
+      const saved = await store.saveMatch(resumeId, jobId, assessment, job.hash);
+      return { ...saved, usage: allowance };
     } catch (err) {
       await usageStore().refund(account.id, chargedAt).catch(() => {});
       throw err;
     }
-    const saved = await store.saveMatch(resumeId, jobId, assessment, job.hash);
-    for (const release of fallbackReservations) release();
-    return { ...saved, usage: allowance };
   }
 
   // Returns [status, body, headers?] for every /api/auth, /api/sync, /api/resumes and

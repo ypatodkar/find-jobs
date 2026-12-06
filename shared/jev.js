@@ -235,7 +235,7 @@ async function fetchAssessment(request, settings) {
     try {
       result = await post({ ...request.body, questions }, settings);
     } catch (error) {
-      release?.();
+      if (!error.providerAccepted) release?.();
       if (error.jevCategory !== "max_tokens_exceeded") throw error;
       if (items.length === 1) throw Object.assign(fail(422, "The resume and job description exceed the matching service’s input limit."), { jevCategory: error.jevCategory });
       const size = Math.min(FALLBACK_BATCH_SIZE, Math.ceil(items.length / 2));
@@ -378,6 +378,7 @@ async function post(body, options = {}) {
     return result;
   } catch (error) {
     emit("jev_request_failed", { attempts, httpStatus: response?.status || null, durationMs: Date.now() - started, category });
+    error.providerAccepted = response?.ok === true;
     error.jevCategory = category;
     throw error;
   }

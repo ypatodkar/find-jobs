@@ -178,3 +178,24 @@ test("an invalid later batch fails the entire assessment", async () => {
   } }), /invalid answer/);
   assert.equal(calls, 3);
 });
+
+test("HTTP success keeps the hourly charge even when reading the response fails", async () => {
+  for (const error of [new SyntaxError(), new TypeError(), new DOMException("timeout", "TimeoutError")]) {
+    for (const split of [false, true]) {
+      const slots = [];
+      let calls = 0;
+      await assert.rejects(assess(resume, job, {
+        apiKey: "test",
+        reserveModelCall(fallback) {
+          slots.push(fallback);
+          return () => slots.pop();
+        },
+        fetch: async () => {
+          if (split && ++calls === 1) return tokenLimit();
+          return { status: 200, ok: true, json: async () => { throw error; } };
+        },
+      }), /unreadable response/);
+      assert.deepEqual(slots, [split]);
+    }
+  }
+});
