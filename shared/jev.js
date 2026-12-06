@@ -266,7 +266,7 @@ async function assess(resume, job, options = {}) {
     request = requestFor(resume, job, options.model || MODEL);
     if (!request.items.length) { category = "no_requirements"; throw fail(422, "No requirements could be found in this job's description to compare against."); }
     category = "invalid_assessment";
-    const result = await fetchAssessment(request, { ...options, apiKey: key, callId, signal: AbortSignal.timeout(ASSESSMENT_TIMEOUT_MS) });
+    const result = await fetchAssessment(request, { ...options, apiKey: key, callId, classifyTokenLimit: true, signal: AbortSignal.timeout(ASSESSMENT_TIMEOUT_MS) });
     const assessment = parseAssessment(result, request);
     emit("jev_assessment_completed", { durationMs: Date.now() - started });
     return assessment;
@@ -350,7 +350,16 @@ async function post(body, options = {}) {
       category = [401, 403].includes(response.status) ? "authentication" : response.status === 429 ? "rate_limit" : response.status === 529 ? "overloaded" : "provider_http";
       if (response.status === 400) {
         // Never log arbitrary provider fields: error bodies can echo the submitted text.
-        if (await tokenLimitResponse(response)) category = "max_tokens_exceeded";
+        // Diagnostic-only work must never delay the error or its allowance refund.
+        const diagnostic = tokenLimitResponse(response);
+        if (options.classifyTokenLimit) {
+          // The assessment needs this result to choose its next batch.
+          if (await diagnostic) category = "max_tokens_exceeded";
+        } else {
+          void diagnostic.then(limited => {
+            if (limited) emit("jev_provider_diagnostic", { httpStatus: 400, category: "max_tokens_exceeded" });
+          }).catch(() => {});
+        }
       }
       if ([401, 403].includes(response.status)) throw fail(503, "The matching service rejected the server's key.");
       if (response.status === 429) throw fail(429, "The matching service is rate limiting. Please try again shortly.");
