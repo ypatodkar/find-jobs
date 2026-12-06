@@ -167,17 +167,20 @@ function createStore(pool) {
     },
 
     /** Store (or replace) an assessment. The caller has already checked ownership. */
-    async saveMatch(resumeId, jobId, result, descHash) {
-      const checkedAt = Date.now();
-      await q(
+    async saveMatch(resumeId, jobId, result, descHash, checkedAt = Date.now()) {
+      const write = await q(
         `INSERT INTO resume_matches (resume_id, job_id, score, model, rubric, result, checked_at, desc_hash)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
          ON CONFLICT (resume_id, job_id) DO UPDATE
            SET score = EXCLUDED.score, model = EXCLUDED.model, rubric = EXCLUDED.rubric,
-               result = EXCLUDED.result, checked_at = EXCLUDED.checked_at, desc_hash = EXCLUDED.desc_hash`,
+               result = EXCLUDED.result, checked_at = EXCLUDED.checked_at, desc_hash = EXCLUDED.desc_hash
+         WHERE resume_matches.checked_at < EXCLUDED.checked_at
+            OR (resume_matches.checked_at = EXCLUDED.checked_at
+                AND resume_matches.result = EXCLUDED.result
+                AND resume_matches.desc_hash IS NOT DISTINCT FROM EXCLUDED.desc_hash)`,
         [checkResumeId(resumeId), String(jobId), result.score, result.model, result.rubricVersion, JSON.stringify(result), checkedAt, descHash || null]
       );
-      return { ...result, checkedAt, feedback: null };
+      return write.rowCount ? { ...result, checkedAt, feedback: null } : null;
     },
   };
 }

@@ -48,6 +48,15 @@ async function main() {
     const store = createStore(pool);
     const original = await store.saveMatch(resume, 'fixture_job', { score: 76, model: 'test-model', rubricVersion: RUBRIC_VERSION, findings: [{ text: 'Test requirement', status: 'shown', evidence: 'Test excerpt' }] }, 'fixture-hash');
 
+    // A lost write acknowledgement may be replayed, but an older assessment
+    // or a different assessment with the same timestamp cannot replace a result.
+    const { checkedAt, feedback, ...assessment } = original;
+    assert.equal((await store.saveMatch(resume, 'fixture_job', assessment, 'fixture-hash', checkedAt)).checkedAt, checkedAt);
+    for (const prior of [checkedAt - 1, checkedAt]) {
+      assert.equal(await store.saveMatch(resume, 'fixture_job', { ...assessment, score: 0 }, 'fixture-hash', prior), null);
+    }
+    assert.equal((await store.getMatch('owner', resume, 'fixture_job')).score, 76);
+
     const appPort = await freePort();
     app = spawn(process.execPath, ['scripts/dev-server.js'], { cwd: root, env: { ...env, PORT: String(appPort), HOST: '127.0.0.1', GOOGLE_CLIENT_ID: 'test-client' }, stdio: ['ignore', 'pipe', 'pipe'] });
     let output = '';

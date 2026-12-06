@@ -9,7 +9,7 @@ function fixture(assess, limit = 8, saveMatch = async () => ({ score: 50 })) {
   const charges = [], refunds = [];
   const modules = {
     "./match-store.cjs": { poolFromEnv: () => ({}), createStore: () => ({
-      body: async () => "fictional resume", saveMatch,
+      body: async () => "fictional resume", saveMatch, getMatch: async () => ({ score: 50 }),
     }) },
     "./account-store.cjs": { createAccountStore: () => ({ fromSession: async id => ({ id }) }) },
     "./usage-store.cjs": { isUnlimited: () => false, createUsageStore: () => ({
@@ -50,7 +50,7 @@ test("interrupted batches limit retries for one account while another can finish
   await assert.rejects(f.run("a"), { status: 429 });
   interrupt = false;
   for (let i = 0; i < 3; i++) assert.equal((await f.run("b"))[0], 200);
-  assert.equal(f.refunds.length, 3);
+  assert.equal(f.refunds.length, 2);
   f.advance(3600000);
   assert.equal((await f.run("a"))[0], 200);
 });
@@ -80,7 +80,7 @@ test("save retries reuse a validated result while paid batches remain attributed
   assert.deepEqual(f.refunds, f.charges);
   unavailable = false;
   assert.equal((await f.run("a"))[0], 200);
-  assert.equal(assessments, 2); // Only the unrelated job attempted a new assessment.
+  assert.equal(assessments, 1); // The unrelated job reached its account limit before the debit.
   assert.equal((await f.run("a", "other"))[0], 200);
 });
 
@@ -96,6 +96,7 @@ test("a full model pool refuses fresh work before debiting and still permits a s
   unavailable = false;
   assert.equal((await f.run("a"))[0], 200);
   assert.equal(assessments, 1);
+  assert.equal(f.charges.length, 1);
 });
 
 test("concurrent retries share one assessment and daily debit", async () => {
@@ -103,4 +104,13 @@ test("concurrent retries share one assessment and daily debit", async () => {
   const results = await Promise.all([f.run("a"), f.run("a")]);
   assert.deepEqual(results.map(r => r[0]), [200, 200]);
   assert.equal(f.charges.length, 1);
+});
+
+test("undecodable initial provider successes also exhaust an account's unfinished-call share", async () => {
+  const f = fixture(reserve => { reserve(false); throw new Error("unreadable response"); }, 4);
+  await assert.rejects(f.run("a"), /unreadable response/);
+  await assert.rejects(f.run("a"), { status: 429 });
+  await assert.rejects(f.run("b"), /unreadable response/);
+  assert.deepEqual(f.charges, f.refunds);
+  assert.equal(f.charges.length, 2);
 });

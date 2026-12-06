@@ -40,14 +40,19 @@ Failed assessments include requirement and résumé passage counts when the requ
 To match a known public posting, compare the first 16 hex characters of the SHA-256
 digest of its exact job ID (UTF-8, no trailing newline) with `jobFingerprint`.
 
-The daily check is refunded to the UTC day it was taken. A token-limit response
-can lead to smaller batches under the same request ID. HTTP-successful provider calls, even those with unreadable bodies,
-count toward the per-instance hourly budget. An account can use up to a quarter
-of that pool for unfinished fallback work. Saving the complete analysis releases
-those account reservations. A save failure refunds the original daily check.
-Until the UTC hour changes, the same warm API instance can retry saving the
-validated result without another model call. Each retry checks résumé ownership. Paid work in failed analyses stays counted
-until the hour changes.
+A failed check attempts to refund the original UTC day. Token-limit responses
+can lead to smaller batches under the same request ID. Every HTTP-successful
+provider call, including one with an unreadable body, counts toward the
+per-instance hourly budget. Up to a rounded-up quarter of the hourly pool may
+be used by one account's unfinished work. Saving a result releases its account
+reservations. The shared pool still counts the accepted calls.
+
+After a save failure, a retry can reuse the validated result on the same warm
+instance within the UTC hour. The account, active résumé, job ID, description
+hash and submitted title must match. This save-only retry checks ownership,
+preserves any newer saved analysis and feedback, and uses no daily check or
+model call. Changed inputs, a different instance or hourly rollover can require
+a fresh assessment, which needs daily allowance and hourly capacity.
 
 The new structured events do not include resumes, job text, prompts, provider
 responses, API keys, cookies, account IDs, scores, or raw provider error messages.

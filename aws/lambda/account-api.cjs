@@ -76,29 +76,27 @@ function createAccountApi({ getDescription, env = process.env }) {
     return budget;
   }
 
-  function reserveModelCall(accountId, fallbackReservations) {
+  function reserveModelCall(accountId, reservations) {
     const bucket = currentBudget();
     const limit = Number(env.MATCH_HOURLY_BUDGET) || 200;
     if (bucket.used >= limit) throw httpError(429, "The hourly limit for resume matching has been reached. Please try again later.");
 
-    // Cap one account's unfinished fallback work to a quarter of this instance's
+    // Cap one account's unfinished model calls to a quarter of this instance's
     // hourly pool. A completed match frees its account reservations; successful
     // calls in a failed match continue to count until the UTC hour changes.
     const used = bucket.byAccount.get(accountId) || 0;
-    if (fallbackReservations && used >= Math.ceil(limit / 4)) {
-      throw httpError(429, "Too many large résumé checks were interrupted this hour. Please try again after the next hour.");
+    if (used >= Math.ceil(limit / 4)) {
+      throw httpError(429, "Too many résumé checks are unfinished this hour. Please try again after the next hour.");
     }
     bucket.used++;
     function releaseAccountSlot() {
-      if (!fallbackReservations?.delete(releaseAccountSlot)) return;
+      if (!reservations.delete(releaseAccountSlot)) return;
       const remaining = bucket.byAccount.get(accountId) - 1;
       if (remaining) bucket.byAccount.set(accountId, remaining);
       else bucket.byAccount.delete(accountId);
     }
-    if (fallbackReservations) {
-      bucket.byAccount.set(accountId, used + 1);
-      fallbackReservations.add(releaseAccountSlot);
-    }
+    bucket.byAccount.set(accountId, used + 1);
+    reservations.add(releaseAccountSlot);
     return () => { bucket.used--; releaseAccountSlot(); };
   }
 
@@ -111,17 +109,10 @@ function createAccountApi({ getDescription, env = process.env }) {
     const job = await jobDescription(jobId);
 
     const key = JSON.stringify([account.id, resumeId, jobId, job.hash, title]);
-    if (!body.force) {
-      const stored = await store.getMatch(account.id, resumeId, jobId, { rubric: jev.RUBRIC_VERSION, descHash: job.hash });
-      const pending = currentBudget().pendingSaves.get(key);
-      if (stored && !stored.stale && (!pending || stored.checkedAt >= pending.saveStarted)) {
-        // A write can commit even if the client loses the database acknowledgement.
-        if (pending) {
-          for (const release of pending.reservations) release();
-          currentBudget().pendingSaves.delete(key);
-        }
-        return stored;
-      }
+    const currentVersion = { rubric: jev.RUBRIC_VERSION, descHash: job.hash };
+    if (!body.force && !currentBudget().pendingSaves.has(key)) {
+      const stored = await store.getMatch(account.id, resumeId, jobId, currentVersion);
+      if (stored && !stored.stale) return stored;
     }
     const resume = await store.body(account.id, resumeId); // also proves the resume is theirs
     if (!env.TYPESAFE_API_KEY) throw httpError(503, "Resume matching is not configured on this server.");
@@ -135,15 +126,25 @@ function createAccountApi({ getDescription, env = process.env }) {
 
     async function analyzeAndSave() {
       const pending = currentBudget().pendingSaves.get(key);
-      // Reserve the first call before charging the daily allowance. Return it if
-      // debiting or preparing the assessment fails before Jev takes ownership.
-      let firstSlot = pending ? null : reserveModelCall(account.id, null);
-      const reservations = pending?.reservations || new Set();
+      if (pending) {
+        const saved = await store.saveMatch(resumeId, jobId, pending.assessment, job.hash, pending.checkedAt);
+        if (saved) for (const release of pending.reservations) release();
+        // Read the winner and its feedback, including when the original write
+        // committed but its acknowledgement was lost. A superseded result never
+        // returns its paid calls to the account.
+        const current = await store.getMatch(account.id, resumeId, jobId, currentVersion);
+        currentBudget().pendingSaves.delete(key);
+        if (current && !current.stale) return current;
+        throw httpError(409, "This analysis changed. Please try again.");
+      }
+      // Reserve before the daily debit, then hand the slot to Jev on its first call.
+      const reservations = new Set();
+      let firstSlot = reserveModelCall(account.id, reservations);
       const chargedAt = Date.now();
       let allowance;
       try {
         allowance = await usageStore().take(account.id, chargedAt, { unlimited: isUnlimited(account, env) });
-        const assessment = pending?.assessment || await jev.assess(resume, { job_id: jobId, title, html: job.html }, {
+        const assessment = await jev.assess(resume, { job_id: jobId, title, html: job.html }, {
           requestId,
           reserveModelCall(fallback) {
             if (fallback) return reserveModelCall(account.id, reservations);
@@ -152,18 +153,17 @@ function createAccountApi({ getDescription, env = process.env }) {
             return release;
           },
         });
-        const saveStarted = Date.now();
+        const checkedAt = Date.now();
+        let saved;
         try {
-          const saved = await store.saveMatch(resumeId, jobId, assessment, job.hash);
-          for (const release of reservations) release();
-          currentBudget().pendingSaves.delete(key);
-          return { ...saved, usage: allowance };
+          saved = await store.saveMatch(resumeId, jobId, assessment, job.hash, checkedAt);
         } catch (err) {
-          // Keep only a validated result on this instance until hourly rollover.
-          // A retry rechecks ownership and can save even if the model pool is full.
-          if (!pending) currentBudget().pendingSaves.set(key, { assessment, reservations, saveStarted });
+          currentBudget().pendingSaves.set(key, { assessment, reservations, checkedAt });
           throw err;
         }
+        if (!saved) throw httpError(409, "A newer analysis was saved. Please reload it.");
+        for (const release of reservations) release();
+        return { ...saved, usage: allowance };
       } catch (err) {
         if (allowance) await usageStore().refund(account.id, chargedAt).catch(() => {});
         throw err;
