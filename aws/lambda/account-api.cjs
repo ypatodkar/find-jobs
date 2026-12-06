@@ -69,19 +69,35 @@ function createAccountApi({ getDescription, env = process.env }) {
     return account;
   }
 
-  // Batches share one user check, but each successful model call uses an hourly slot.
-  function reserveModelCall() {
+  function reserveModelCall(accountId, fallbackReservations) {
     const hour = Math.floor(Date.now() / 3600000);
-    if (budget.hour !== hour) budget = { hour, used: 0 };
-    if (budget.used >= (Number(env.MATCH_HOURLY_BUDGET) || 200)) {
-      throw httpError(429, "The hourly limit for resume matching has been reached. Please try again later.");
+    if (budget.hour !== hour) budget = { hour, used: 0, byAccount: new Map() };
+    const bucket = budget;
+    const limit = Number(env.MATCH_HOURLY_BUDGET) || 200;
+    if (bucket.used >= limit) throw httpError(429, "The hourly limit for resume matching has been reached. Please try again later.");
+
+    // Cap one account's unfinished fallback work to a quarter of this instance's
+    // hourly pool. A completed match frees its account reservations; successful
+    // calls in a failed match continue to count until the UTC hour changes.
+    const used = bucket.byAccount.get(accountId) || 0;
+    if (fallbackReservations && used >= Math.ceil(limit / 4)) {
+      throw httpError(429, "Too many large résumé checks were interrupted this hour. Please try again after the next hour.");
     }
-    const reserved = budget;
-    reserved.used++;
-    return () => { reserved.used--; };
+    bucket.used++;
+    function releaseAccountSlot() {
+      if (!fallbackReservations?.delete(releaseAccountSlot)) return;
+      const remaining = bucket.byAccount.get(accountId) - 1;
+      if (remaining) bucket.byAccount.set(accountId, remaining);
+      else bucket.byAccount.delete(accountId);
+    }
+    if (fallbackReservations) {
+      bucket.byAccount.set(accountId, used + 1);
+      fallbackReservations.add(releaseAccountSlot);
+    }
+    return () => { bucket.used--; releaseAccountSlot(); };
   }
 
-  async function handleMatch(account, body) {
+  async function handleMatch(account, body, requestId) {
     const resumeId = body?.resume_id;
     const jobId = typeof body?.job_id === "string" ? body.job_id : "";
     const title = typeof body?.title === "string" ? body.title.slice(0, 300) : "";
@@ -101,15 +117,21 @@ function createAccountApi({ getDescription, env = process.env }) {
     // is used up, which the page answers with the feedback form. A failed model call
     // gives the check back, so an outage never eats anyone's allowance. Accounts listed
     // in MATCH_UNLIMITED_EMAILS are counted but never refused.
-    const allowance = await usageStore().take(account.id, Date.now(), { unlimited: isUnlimited(account, env) });
+    const chargedAt = Date.now();
+    const allowance = await usageStore().take(account.id, chargedAt, { unlimited: isUnlimited(account, env) });
+    const fallbackReservations = new Set();
     let assessment;
     try {
-      assessment = await jev.assess(resume, { job_id: jobId, title, html: job.html }, { reserveModelCall });
+      assessment = await jev.assess(resume, { job_id: jobId, title, html: job.html }, {
+        requestId,
+        reserveModelCall: fallback => reserveModelCall(account.id, fallback ? fallbackReservations : null),
+      });
     } catch (err) {
-      await usageStore().refund(account.id).catch(() => {});
+      await usageStore().refund(account.id, chargedAt).catch(() => {});
       throw err;
     }
     const saved = await store.saveMatch(resumeId, jobId, assessment, job.hash);
+    for (const release of fallbackReservations) release();
     return { ...saved, usage: allowance };
   }
 
@@ -231,7 +253,7 @@ function createAccountApi({ getDescription, env = process.env }) {
     if (route === "/api/match/feedback" && m === "POST") {
       return [200, { feedback: await matchStore().reviewMatch(account.id, await readBody(req)) }];
     }
-    if (route === "/api/match" && m === "POST") return [200, await handleMatch(account, await readBody(req))];
+    if (route === "/api/match" && m === "POST") return [200, await handleMatch(account, await readBody(req), req.requestId)];
     throw httpError(404, "Not found.");
   }
 

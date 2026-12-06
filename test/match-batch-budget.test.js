@@ -1,0 +1,63 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const { Readable } = require("node:stream");
+
+function fixture(assess, limit = 8) {
+  let now = Date.parse("2026-12-06T23:59:57Z");
+  const charges = [], refunds = [];
+  const modules = {
+    "./match-store.cjs": { poolFromEnv: () => ({}), createStore: () => ({
+      body: async () => "fictional resume", saveMatch: async () => ({ score: 50 }),
+    }) },
+    "./account-store.cjs": { createAccountStore: () => ({ fromSession: async id => ({ id }) }) },
+    "./usage-store.cjs": { isUnlimited: () => false, createUsageStore: () => ({
+      take: async (id, at) => { charges.push([id, at]); return {}; },
+      refund: async (id, at) => { refunds.push([id, at]); },
+    }) },
+    "./google-id.cjs": {}, "./file-store.cjs": {},
+    "../../shared/description": { toPlainText: html => html },
+    "../../shared/jev": { assess: (_resume, _job, opts) => assess(opts.reserveModelCall) },
+  };
+  const sandbox = { module: { exports: {} }, require: id => modules[id], Buffer, Date: { now: () => now } };
+  vm.runInNewContext(fs.readFileSync(require.resolve("../aws/lambda/account-api.cjs"), "utf8"), sandbox);
+  const api = sandbox.module.exports.createAccountApi({
+    env: { TYPESAFE_API_KEY: "test", MATCH_HOURLY_BUDGET: limit },
+    getDescription: async () => ({ html: "example requirement ".repeat(12) }),
+  });
+  return {
+    charges, refunds, advance: ms => { now += ms; },
+    run: id => {
+      const req = Readable.from([Buffer.from(JSON.stringify({ job_id: "example", resume_id: "resume", force: true }))]);
+      req.headers = { cookie: "fj_session=" + id, "content-type": "application/json" };
+      req.method = "POST";
+      return api.handle(req, "/api/match", new URLSearchParams());
+    },
+  };
+}
+
+test("interrupted batches limit retries for one account while another can finish", async () => {
+  let interrupt = true;
+  const f = fixture(reserve => {
+    reserve(false)(); // Initial request was too large and returned its slot.
+    reserve(true);
+    if (interrupt) throw new Error("later batch failed");
+    return {};
+  });
+  await assert.rejects(f.run("a"), /later batch failed/);
+  await assert.rejects(f.run("a"), /later batch failed/);
+  await assert.rejects(f.run("a"), { status: 429 });
+  interrupt = false;
+  for (let i = 0; i < 3; i++) assert.equal((await f.run("b"))[0], 200);
+  assert.equal(f.refunds.length, 3);
+  f.advance(3600000);
+  assert.equal((await f.run("a"))[0], 200);
+});
+
+test("a failure across UTC midnight refunds the exact original debit", async () => {
+  const f = fixture(() => { f.advance(10000); throw new Error("provider timeout"); });
+  await assert.rejects(f.run("midnight"), /provider timeout/);
+  assert.deepEqual(f.refunds, [["midnight", Date.parse("2026-12-06T23:59:57Z")]]);
+  assert.deepEqual(f.refunds, f.charges);
+});

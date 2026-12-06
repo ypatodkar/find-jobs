@@ -127,11 +127,11 @@ test("a large assessment keeps requirement pairs, résumé evidence and one over
     `<li>Experience implementing production feature ${i}.</li>`).join("") + "</ul>" };
   const request = requestFor(longResume, longJob);
   const full = answers(request, { "feature 23.": "shown" }, { "feature 23.": "r99" });
-  const seen = [], sizes = [];
+  const seen = [], sizes = [], fallbackCalls = [];
   let slots = 0;
   const out = await assess(longResume, longJob, {
     apiKey: "test",
-    reserveModelCall() { slots++; return () => { slots--; }; },
+    reserveModelCall(fallback) { fallbackCalls.push(fallback); slots++; return () => { slots--; }; },
     fetch: async (_url, init) => {
       const body = JSON.parse(init.body), names = Object.keys(body.questions);
       sizes.push(names.length);
@@ -148,6 +148,7 @@ test("a large assessment keeps requirement pairs, résumé evidence and one over
   assert.deepEqual(sizes, [48, 12, 12, 12, 12]);
   assert.deepEqual(seen, Object.keys(request.body.questions));
   assert.equal(slots, 4);
+  assert.deepEqual(fallbackCalls, [false, true, true, true, true]);
   assert.deepEqual(out, parseAssessment(full, request));
 });
 
