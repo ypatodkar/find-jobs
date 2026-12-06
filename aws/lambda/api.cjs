@@ -43,7 +43,8 @@ async function handle(event, context) {
   const matchRequest = route === '/api/match';
   const logMatch = (status, outcome) => {
     if (!matchRequest) return;
-    console.info(JSON.stringify({ event: 'resume_match_request', requestId: req.requestId, method: req.method, status, outcome, durationMs: Date.now() - started }));
+    try { console.info(JSON.stringify({ event: 'resume_match_request', requestId: req.requestId, method: req.method, status, outcome, durationMs: Date.now() - started })); }
+    catch { /* A logger failure must not change the API response. */ }
   };
   const query = new URLSearchParams(event.rawQueryString || event.queryStringParameters || {});
   try {

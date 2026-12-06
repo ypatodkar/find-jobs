@@ -247,6 +247,32 @@ async function assess(resume, job, options = {}) {
   }
 }
 
+// A diagnostic body is optional. Limit both bytes and waiting so a slow 400
+// cannot hold the user's check until the provider timeout.
+async function tokenLimitResponse(response) {
+  const reader = response.body?.getReader();
+  if (!reader) return false;
+  const cancel = () => { reader.cancel().catch(() => {}); };
+  const timer = setTimeout(cancel, 250);
+  const chunks = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > 4096) { cancel(); return false; }
+      chunks.push(value);
+    }
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"))?.detail?.error_type === "max_tokens_exceeded";
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+    reader.releaseLock();
+  }
+}
+
 /**
  * Send one systemone request and return the parsed response. Shared with classify.js,
  * which asks Jev about many jobs at once rather than about one résumé.
@@ -289,8 +315,7 @@ async function post(body, options = {}) {
       category = [401, 403].includes(response.status) ? "authentication" : response.status === 429 ? "rate_limit" : response.status === 529 ? "overloaded" : "provider_http";
       if (response.status === 400) {
         // Never log arbitrary provider fields: error bodies can echo the submitted text.
-        const detail = await response.json().catch(() => null);
-        if (detail?.detail?.error_type === "max_tokens_exceeded") category = "max_tokens_exceeded";
+        if (await tokenLimitResponse(response)) category = "max_tokens_exceeded";
       }
       if ([401, 403].includes(response.status)) throw fail(503, "The matching service rejected the server's key.");
       if (response.status === 429) throw fail(429, "The matching service is rate limiting. Please try again shortly.");
@@ -300,8 +325,9 @@ async function post(body, options = {}) {
     let result;
     try {
       result = await response.json();
-    } catch {
-      category = "invalid_json";
+    } catch (error) {
+      const timedOut = ["TimeoutError", "AbortError"].includes(error.name);
+      category = error.name === "SyntaxError" ? "invalid_json" : timedOut ? "timeout" : "network";
       throw fail(502, "The matching service returned an unreadable response.");
     }
     emit("jev_request_completed", { attempts, httpStatus: response.status, durationMs: Date.now() - started });

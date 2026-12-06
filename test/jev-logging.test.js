@@ -106,3 +106,21 @@ test('failed assessments distinguish token limits and identify a known posting w
     checkPrivacy(c.events);
   }
 });
+
+test('transport errors after HTTP 200 are distinguished from JSON syntax errors', async () => {
+  for (const [name, category] of [['TimeoutError','timeout'], ['AbortError','timeout'], ['TypeError','network']]) {
+    const c = capture({ fetch: async () => ({ ok: true, status: 200, json: async () => { throw Object.assign(new Error('DO_NOT_LOG'), { name }); } }) });
+    await assert.rejects(post(body, c.options), { status: 502 });
+    assert.equal(c.events.at(-1).category, category);
+    checkPrivacy(c.events);
+  }
+});
+
+test('a stalled 400 diagnostic body is cancelled before the provider request deadline', { timeout: 3000 }, async () => {
+  let cancelled = false;
+  const stream = new ReadableStream({ cancel() { cancelled = true; } });
+  const c = capture({ fetch: async () => new Response(stream, { status: 400 }) });
+  await assert.rejects(post(body, c.options), { status: 502 });
+  assert.equal(cancelled, true);
+  assert.equal(c.events.at(-1).category, 'provider_http');
+});

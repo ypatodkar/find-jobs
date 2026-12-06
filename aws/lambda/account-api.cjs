@@ -96,13 +96,14 @@ function createAccountApi({ getDescription, env = process.env }) {
     // is used up, which the page answers with the feedback form. A failed model call
     // gives the check back, so an outage never eats anyone's allowance. Accounts listed
     // in MATCH_UNLIMITED_EMAILS are counted but never refused.
-    const allowance = await usageStore().take(account.id, Date.now(), { unlimited: isUnlimited(account, env) });
+    const chargedAt = Date.now();
+    const allowance = await usageStore().take(account.id, chargedAt, { unlimited: isUnlimited(account, env) });
     budget.used++;
     let assessment;
     try {
       assessment = await jev.assess(resume, { job_id: jobId, title, html: job.html }, { requestId });
     } catch (err) {
-      await usageStore().refund(account.id).catch(() => {});
+      await usageStore().refund(account.id, chargedAt).catch(() => {});
       budget.used = Math.max(0, budget.used - 1);
       throw err;
     }

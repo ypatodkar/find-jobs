@@ -25,5 +25,8 @@ test('analysis requests log status and correlation even before Jev runs', async 
     assert.equal(logs[0].status, status);
     assert.equal(logs[0].outcome, status === 200 ? 'success' : 'error');
     assert.doesNotMatch(JSON.stringify(logs), /DO_NOT_LOG/);
+    sandbox.console.info = () => { throw new Error('logger unavailable'); };
+    const again = await sandbox.module.exports.handle({ rawPath: '/api/match', headers: {} }, {});
+    assert.equal(again.statusCode, status);
   }
 });
