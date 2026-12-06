@@ -118,3 +118,84 @@ test("assess sends the key and refuses without one", async () => {
   await assert.rejects(assess(resume, job, { fetch }), /not configured/);
   if (saved) process.env.TYPESAFE_API_KEY = saved;
 });
+
+const tokenLimit = () => Response.json({ detail: { error_type: "max_tokens_exceeded" } }, { status: 400 });
+
+test("a large assessment keeps requirement pairs, résumé evidence and one overall score across batches", async () => {
+  const longResume = Array.from({ length: 100 }, (_, i) => `Delivered data analysis and feature evaluation for project ${i}.`).join("\n");
+  const longJob = { ...job, html: "<h2>Requirements</h2><ul>" + Array.from({ length: 24 }, (_, i) =>
+    `<li>Experience implementing production feature ${i}.</li>`).join("") + "</ul>" };
+  const request = requestFor(longResume, longJob);
+  const full = answers(request, { "feature 23.": "shown" }, { "feature 23.": "r99" });
+  const seen = [], sizes = [], fallbackCalls = [];
+  let slots = 0;
+  const out = await assess(longResume, longJob, {
+    apiKey: "test",
+    reserveModelCall(fallback) { fallbackCalls.push(fallback); slots++; return () => { slots--; }; },
+    fetch: async (_url, init) => {
+      const body = JSON.parse(init.body), names = Object.keys(body.questions);
+      sizes.push(names.length);
+      if (names.length > 12) return tokenLimit();
+      assert.deepEqual(body.state, request.body.state);
+      for (const name of names) {
+        assert.deepEqual(body.questions[name], request.body.questions[name]);
+        assert.ok(names.includes(name.replace(/^[ce]/, name.startsWith("c") ? "e" : "c")));
+      }
+      seen.push(...names);
+      return Response.json({ model: MODEL, answers: Object.fromEntries(names.map(n => [n, full.answers[n]])) });
+    },
+  });
+  assert.deepEqual(sizes, [48, 12, 12, 12, 12]);
+  assert.deepEqual(seen, Object.keys(request.body.questions));
+  assert.equal(slots, 4);
+  assert.deepEqual(fallbackCalls, [false, true, true, true, true]);
+  assert.deepEqual(out, parseAssessment(full, request));
+});
+
+test("a single oversized requirement and unrelated HTTP errors stop the assessment", async () => {
+  for (const [response, status, expectedCalls] of [
+    [tokenLimit, 422, 3], // four requirements split to two, then one
+    [() => Response.json({ detail: { error_type: "invalid_request" } }, { status: 400 }), 502, 1],
+  ]) {
+    let calls = 0;
+    await assert.rejects(assess(resume, job, { apiKey: "test", fetch: async () => {
+      calls++;
+      return response();
+    } }), { status });
+    assert.equal(calls, expectedCalls);
+  }
+});
+
+test("an invalid later batch fails the entire assessment", async () => {
+  const full = answers(requestFor(resume, job));
+  let calls = 0;
+  await assert.rejects(assess(resume, job, { apiKey: "test", fetch: async (_url, init) => {
+    calls++;
+    if (calls === 1) return tokenLimit();
+    if (calls === 3) return Response.json({ model: MODEL, answers: {} });
+    const names = Object.keys(JSON.parse(init.body).questions);
+    return Response.json({ model: MODEL, answers: Object.fromEntries(names.map(n => [n, full.answers[n]])) });
+  } }), /invalid answer/);
+  assert.equal(calls, 3);
+});
+
+test("HTTP success keeps the hourly charge even when reading the response fails", async () => {
+  for (const error of [new SyntaxError(), new TypeError(), new DOMException("timeout", "TimeoutError")]) {
+    for (const split of [false, true]) {
+      const slots = [];
+      let calls = 0;
+      await assert.rejects(assess(resume, job, {
+        apiKey: "test",
+        reserveModelCall(fallback) {
+          slots.push(fallback);
+          return () => slots.pop();
+        },
+        fetch: async () => {
+          if (split && ++calls === 1) return tokenLimit();
+          return { status: 200, ok: true, json: async () => { throw error; } };
+        },
+      }), /unreadable response/);
+      assert.deepEqual(slots, [split]);
+    }
+  }
+});

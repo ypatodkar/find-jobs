@@ -1,4 +1,5 @@
 // Shared authenticated API for the local dev server and the production Lambda.
+const { isDeepStrictEqual } = require('node:util');
 const { createStore, poolFromEnv } = require('./match-store.cjs');
 const { createAccountStore } = require('./account-store.cjs');
 const { createUsageStore, isUnlimited } = require('./usage-store.cjs');
@@ -14,7 +15,8 @@ function createAccountApi({ getDescription, env = process.env }) {
   // the Lambda Function URL itself refuses requests over 6 MB.
   const MAX_UPLOAD_BODY = 5.8 * 1024 * 1024;
   const COOKIE = "fj_session";
-  let budget = { hour: -1, used: 0 };
+  let budget;
+  const inFlight = new Map();
   let pool = null;
   let store = null;
   let accounts = null;
@@ -69,6 +71,36 @@ function createAccountApi({ getDescription, env = process.env }) {
     return account;
   }
 
+  function currentBudget() {
+    const hour = Math.floor(Date.now() / 3600000);
+    if (budget?.hour !== hour) budget = { hour, used: 0, byAccount: new Map(), pendingSaves: new Map(), creditedVersions: new Set() };
+    return budget;
+  }
+
+  function reserveModelCall(accountId, reservations) {
+    const bucket = currentBudget();
+    const limit = Number(env.MATCH_HOURLY_BUDGET) || 200;
+    if (bucket.used >= limit) throw httpError(429, "The hourly limit for resume matching has been reached. Please try again later.");
+
+    // Cap one account's unfinished model calls to a quarter of this instance's
+    // hourly pool. A completed match frees its account reservations; successful
+    // calls in a failed match continue to count until the UTC hour changes.
+    const used = bucket.byAccount.get(accountId) || 0;
+    if (used >= Math.ceil(limit / 4)) {
+      throw httpError(429, "Too many résumé checks are unfinished this hour. Please try again after the next hour.");
+    }
+    bucket.used++;
+    function releaseAccountSlot() {
+      if (!reservations.delete(releaseAccountSlot)) return;
+      const remaining = bucket.byAccount.get(accountId) - 1;
+      if (remaining) bucket.byAccount.set(accountId, remaining);
+      else bucket.byAccount.delete(accountId);
+    }
+    bucket.byAccount.set(accountId, used + 1);
+    reservations.add(releaseAccountSlot);
+    return () => { bucket.used--; releaseAccountSlot(); };
+  }
+
   async function handleMatch(account, body, requestId) {
     const resumeId = body?.resume_id;
     const jobId = typeof body?.job_id === "string" ? body.job_id : "";
@@ -77,38 +109,90 @@ function createAccountApi({ getDescription, env = process.env }) {
     const store = matchStore();
     const job = await jobDescription(jobId);
 
-    if (!body.force) {
-      const stored = await store.getMatch(account.id, resumeId, jobId, { rubric: jev.RUBRIC_VERSION, descHash: job.hash });
-      if (stored && !stored.stale) return stored;
+    const key = JSON.stringify([account.id, resumeId, jobId, job.hash, title]);
+    const currentVersion = { rubric: jev.RUBRIC_VERSION, descHash: job.hash };
+    function reconcileSavedVersion(stored, pending) {
+      if (!pending || stored.checkedAt < pending.checkedAt) return;
+      const bucket = currentBudget();
+      if (bucket.pendingSaves.get(key) !== pending) return;
+      const sameResult = stored.checkedAt === pending.checkedAt &&
+        Object.entries(pending.assessment).every(([field, value]) => isDeepStrictEqual(value, stored[field]));
+      // A newer durable version supersedes a lost acknowledgement. It can
+      // retire at most one ambiguous attempt, even across different titles.
+      const version = JSON.stringify([account.id, resumeId, jobId, stored.checkedAt]);
+      if (sameResult || (stored.checkedAt > pending.checkedAt && !bucket.creditedVersions.has(version))) {
+        if (!sameResult && pending.reservations.size) bucket.creditedVersions.add(version);
+        for (const release of pending.reservations) release();
+      }
+      bucket.pendingSaves.delete(key);
+    }
+    if (!body.force || currentBudget().pendingSaves.has(key)) {
+      const stored = await store.getMatch(account.id, resumeId, jobId, currentVersion);
+      const pending = currentBudget().pendingSaves.get(key);
+      if (stored && !stored.stale && (!body.force || (pending && stored.checkedAt >= pending.checkedAt))) {
+        reconcileSavedVersion(stored, pending);
+        return stored;
+      }
     }
     const resume = await store.body(account.id, resumeId); // also proves the resume is theirs
     if (!env.TYPESAFE_API_KEY) throw httpError(503, "Resume matching is not configured on this server.");
     if (toPlainText(job.html).length < 80) throw httpError(422, "This job has no description to compare against.");
 
-    // A ceiling on paid calls per clock hour, so a stuck loop or a busy afternoon cannot
-    // run the bill up. Stored scores above do not count against it.
-    const hour = Math.floor(Date.now() / 3600000);
-    if (budget.hour !== hour) budget = { hour, used: 0 };
-    const limit = Number(env.MATCH_HOURLY_BUDGET) || 200;
-    if (budget.used >= limit) throw httpError(429, "The hourly limit for resume matching has been reached. Please try again later.");
+    // Concurrent retries of the same inputs share one debit, assessment and save.
+    if (inFlight.has(key)) return inFlight.get(key);
+    const work = analyzeAndSave().finally(() => inFlight.delete(key));
+    inFlight.set(key, work);
+    return work;
 
-    // This person's daily allowance (usage-store.cjs): throws 429 "daily_limit" when it
-    // is used up, which the page answers with the feedback form. A failed model call
-    // gives the check back, so an outage never eats anyone's allowance. Accounts listed
-    // in MATCH_UNLIMITED_EMAILS are counted but never refused.
-    const chargedAt = Date.now();
-    const allowance = await usageStore().take(account.id, chargedAt, { unlimited: isUnlimited(account, env) });
-    budget.used++;
-    let assessment;
-    try {
-      assessment = await jev.assess(resume, { job_id: jobId, title, html: job.html }, { requestId });
-    } catch (err) {
-      await usageStore().refund(account.id, chargedAt).catch(() => {});
-      budget.used = Math.max(0, budget.used - 1);
-      throw err;
+    async function analyzeAndSave() {
+      const pending = currentBudget().pendingSaves.get(key);
+      if (pending) {
+        const saved = await store.saveMatch(resumeId, jobId, pending.assessment, job.hash, pending.checkedAt);
+        if (saved) for (const release of pending.reservations) release();
+        // Read the winner and its feedback, including when the original write
+        // committed but its acknowledgement was lost.
+        const current = await store.getMatch(account.id, resumeId, jobId, currentVersion);
+        if (current && !current.stale) {
+          reconcileSavedVersion(current, pending);
+          return current;
+        }
+        currentBudget().pendingSaves.delete(key);
+        throw httpError(409, "This analysis changed. Please try again.");
+      }
+      // Reserve before the daily debit, then hand the slot to Jev on its first call.
+      const reservations = new Set();
+      let firstSlot = reserveModelCall(account.id, reservations);
+      const chargedAt = Date.now();
+      let allowance;
+      try {
+        allowance = await usageStore().take(account.id, chargedAt, { unlimited: isUnlimited(account, env) });
+        const assessment = await jev.assess(resume, { job_id: jobId, title, html: job.html }, {
+          requestId,
+          reserveModelCall(fallback) {
+            if (fallback) return reserveModelCall(account.id, reservations);
+            const release = firstSlot;
+            firstSlot = null;
+            return release;
+          },
+        });
+        const checkedAt = Date.now();
+        let saved;
+        try {
+          saved = await store.saveMatch(resumeId, jobId, assessment, job.hash, checkedAt);
+        } catch (err) {
+          currentBudget().pendingSaves.set(key, { assessment, reservations, checkedAt });
+          throw err;
+        }
+        if (!saved) throw httpError(409, "A newer analysis was saved. Please reload it.");
+        for (const release of reservations) release();
+        return { ...saved, usage: allowance };
+      } catch (err) {
+        if (allowance) await usageStore().refund(account.id, chargedAt).catch(() => {});
+        throw err;
+      } finally {
+        firstSlot?.();
+      }
     }
-    const saved = await store.saveMatch(resumeId, jobId, assessment, job.hash);
-    return { ...saved, usage: allowance };
   }
 
   // Returns [status, body, headers?] for every /api/auth, /api/sync, /api/resumes and

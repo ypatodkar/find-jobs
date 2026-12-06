@@ -36,6 +36,8 @@ const DESCRIPTION_BYTES = 20000;
 // bullet lines) is never cut: a resume longer than this is still read in full, only
 // its quotes come from the first 100 lines.
 const MAX_RESUME_LINES = 100;
+const FALLBACK_BATCH_SIZE = 6; // Six requirements are twelve paired questions.
+const ASSESSMENT_TIMEOUT_MS = 60000; // Leave the 90s Lambda time to save or refund.
 const MIN_EVIDENCE = 0.4;      // below this, a chosen resume line is not shown as evidence
 const HARD = 0.7;              // a contradiction counts only when both answers are this sure
 const MAX_CONTRADICTIONS = 0.25;
@@ -220,6 +222,38 @@ function trace(options) {
   } };
 }
 
+async function fetchAssessment(request, settings) {
+  const answers = {};
+
+  async function collect(items) {
+    const questions = {};
+    for (const { id } of items) {
+      for (const name of ["c_" + id, "e_" + id]) questions[name] = request.body.questions[name];
+    }
+    const release = settings.reserveModelCall?.(items !== request.items);
+    let result;
+    try {
+      result = await post({ ...request.body, questions }, settings);
+    } catch (error) {
+      if (!error.providerAccepted) release?.();
+      if (error.jevCategory !== "max_tokens_exceeded") throw error;
+      if (items.length === 1) throw Object.assign(fail(422, "The resume and job description exceed the matching service’s input limit."), { jevCategory: error.jevCategory });
+      const size = Math.min(FALLBACK_BATCH_SIZE, Math.ceil(items.length / 2));
+      for (let start = 0; start < items.length; start += size) {
+        await collect(items.slice(start, start + size));
+      }
+      return;
+    }
+    if (result?.model !== request.body.model || !result.answers) {
+      throw fail(502, "The matching service returned an unexpected model or assessment.");
+    }
+    for (const name of Object.keys(questions)) answers[name] = result.answers[name];
+  }
+
+  await collect(request.items);
+  return { model: request.body.model, answers };
+}
+
 async function assess(resume, job, options = {}) {
   const started = Date.now();
   const { callId, emit } = trace({ ...options, callId: randomUUID() });
@@ -231,8 +265,8 @@ async function assess(resume, job, options = {}) {
     if (!key) { category = "not_configured"; throw fail(503, "Resume matching is not configured on this server."); }
     request = requestFor(resume, job, options.model || MODEL);
     if (!request.items.length) { category = "no_requirements"; throw fail(422, "No requirements could be found in this job's description to compare against."); }
-    const result = await post(request.body, { ...options, apiKey: key, callId });
     category = "invalid_assessment";
+    const result = await fetchAssessment(request, { ...options, apiKey: key, callId, classifyTokenLimit: true, signal: AbortSignal.timeout(ASSESSMENT_TIMEOUT_MS) });
     const assessment = parseAssessment(result, request);
     emit("jev_assessment_completed", { durationMs: Date.now() - started });
     return assessment;
@@ -292,11 +326,12 @@ async function post(body, options = {}) {
       emit("jev_attempt_started", { attempt: attempts });
       response = undefined;
       try {
+        const timeout = AbortSignal.timeout(options.timeoutMs || 30000);
         response = await fetcher(ENDPOINT, {
           method: "POST",
           headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
           body: JSON.stringify(body),
-          signal: AbortSignal.timeout(options.timeoutMs || 30000),
+          signal: options.signal ? AbortSignal.any([timeout, options.signal]) : timeout,
           redirect: "error",
         });
       } catch (error) {
@@ -316,9 +351,15 @@ async function post(body, options = {}) {
       if (response.status === 400) {
         // Never log arbitrary provider fields: error bodies can echo the submitted text.
         // Diagnostic-only work must never delay the error or its allowance refund.
-        void tokenLimitResponse(response).then(limited => {
-          if (limited) emit("jev_provider_diagnostic", { httpStatus: 400, category: "max_tokens_exceeded" });
-        }).catch(() => {});
+        const diagnostic = tokenLimitResponse(response);
+        if (options.classifyTokenLimit) {
+          // The assessment needs this result to choose its next batch.
+          if (await diagnostic) category = "max_tokens_exceeded";
+        } else {
+          void diagnostic.then(limited => {
+            if (limited) emit("jev_provider_diagnostic", { httpStatus: 400, category: "max_tokens_exceeded" });
+          }).catch(() => {});
+        }
       }
       if ([401, 403].includes(response.status)) throw fail(503, "The matching service rejected the server's key.");
       if (response.status === 429) throw fail(429, "The matching service is rate limiting. Please try again shortly.");
@@ -337,6 +378,7 @@ async function post(body, options = {}) {
     return result;
   } catch (error) {
     emit("jev_request_failed", { attempts, httpStatus: response?.status || null, durationMs: Date.now() - started, category });
+    error.providerAccepted = response?.ok === true;
     error.jevCategory = category;
     throw error;
   }

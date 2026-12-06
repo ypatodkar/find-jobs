@@ -95,16 +95,13 @@ test('failed assessments distinguish token limits and identify a known posting w
     ['DO_NOT_LOG_INVALID_JSON', 'provider_http'],
   ]) {
     const c = capture({ fetch: async () => new Response(raw, { status: 400 }) });
-    await assert.rejects(assess('DO_NOT_LOG_RESUME: Built production services in Python.', job, c.options), { status: 502 });
-    await new Promise(resolve => setImmediate(resolve));
-    const failure = c.events.find(e => e.event === 'jev_assessment_failed');
-    assert.equal(failure.category, 'provider_http');
+    await assert.rejects(assess('DO_NOT_LOG_RESUME: Built production services in Python.', job, c.options), { status: expected === 'max_tokens_exceeded' ? 422 : 502 });
+    const failure = c.events.at(-1);
+    assert.equal(failure.event, 'jev_assessment_failed');
+    assert.equal(failure.category, expected);
     assert.equal(failure.jobFingerprint, fingerprint);
     assert.equal(failure.requirementCount, 1);
     assert.equal(failure.passageCount, 1);
-    const diagnostic = c.events.find(e => e.event === 'jev_provider_diagnostic');
-    assert.equal(diagnostic?.category ?? failure.category, expected);
-    assert.ok(!diagnostic || diagnostic.callId === failure.callId);
     checkPrivacy(c.events);
   }
 });
