@@ -43,8 +43,10 @@ digest of its exact job ID (UTF-8, no trailing newline) with `jobFingerprint`.
 The daily check is refunded to the UTC day it was taken. A token-limit response
 can lead to smaller batches under the same request ID. HTTP-successful provider calls, even those with unreadable bodies,
 count toward the per-instance hourly budget. An account can use up to a quarter
-of that pool for unfinished fallback work. Validating the complete analysis releases
-those account reservations. A save failure refunds the original daily check. Paid work in failed analyses stays counted
+of that pool for unfinished fallback work. Saving the complete analysis releases
+those account reservations. A save failure refunds the original daily check.
+Until the UTC hour changes, the same warm API instance can retry saving the
+validated result without another model call. Each retry checks résumé ownership. Paid work in failed analyses stays counted
 until the hour changes.
 
 The new structured events do not include resumes, job text, prompts, provider

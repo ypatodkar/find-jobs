@@ -14,7 +14,8 @@ function createAccountApi({ getDescription, env = process.env }) {
   // the Lambda Function URL itself refuses requests over 6 MB.
   const MAX_UPLOAD_BODY = 5.8 * 1024 * 1024;
   const COOKIE = "fj_session";
-  let budget = { hour: -1, used: 0 };
+  let budget;
+  const inFlight = new Map();
   let pool = null;
   let store = null;
   let accounts = null;
@@ -69,10 +70,14 @@ function createAccountApi({ getDescription, env = process.env }) {
     return account;
   }
 
-  function reserveModelCall(accountId, fallbackReservations) {
+  function currentBudget() {
     const hour = Math.floor(Date.now() / 3600000);
-    if (budget.hour !== hour) budget = { hour, used: 0, byAccount: new Map() };
-    const bucket = budget;
+    if (budget?.hour !== hour) budget = { hour, used: 0, byAccount: new Map(), pendingSaves: new Map() };
+    return budget;
+  }
+
+  function reserveModelCall(accountId, fallbackReservations) {
+    const bucket = currentBudget();
     const limit = Number(env.MATCH_HOURLY_BUDGET) || 200;
     if (bucket.used >= limit) throw httpError(429, "The hourly limit for resume matching has been reached. Please try again later.");
 
@@ -105,32 +110,66 @@ function createAccountApi({ getDescription, env = process.env }) {
     const store = matchStore();
     const job = await jobDescription(jobId);
 
+    const key = JSON.stringify([account.id, resumeId, jobId, job.hash, title]);
     if (!body.force) {
       const stored = await store.getMatch(account.id, resumeId, jobId, { rubric: jev.RUBRIC_VERSION, descHash: job.hash });
-      if (stored && !stored.stale) return stored;
+      const pending = currentBudget().pendingSaves.get(key);
+      if (stored && !stored.stale && (!pending || stored.checkedAt >= pending.saveStarted)) {
+        // A write can commit even if the client loses the database acknowledgement.
+        if (pending) {
+          for (const release of pending.reservations) release();
+          currentBudget().pendingSaves.delete(key);
+        }
+        return stored;
+      }
     }
     const resume = await store.body(account.id, resumeId); // also proves the resume is theirs
     if (!env.TYPESAFE_API_KEY) throw httpError(503, "Resume matching is not configured on this server.");
     if (toPlainText(job.html).length < 80) throw httpError(422, "This job has no description to compare against.");
 
-    // This person's daily allowance (usage-store.cjs): throws 429 "daily_limit" when it
-    // is used up, which the page answers with the feedback form. A failed model call
-    // gives the check back, so an outage never eats anyone's allowance. Accounts listed
-    // in MATCH_UNLIMITED_EMAILS are counted but never refused.
-    const chargedAt = Date.now();
-    const allowance = await usageStore().take(account.id, chargedAt, { unlimited: isUnlimited(account, env) });
-    const fallbackReservations = new Set();
-    try {
-      const assessment = await jev.assess(resume, { job_id: jobId, title, html: job.html }, {
-        requestId,
-        reserveModelCall: fallback => reserveModelCall(account.id, fallback ? fallbackReservations : null),
-      });
-      for (const release of fallbackReservations) release();
-      const saved = await store.saveMatch(resumeId, jobId, assessment, job.hash);
-      return { ...saved, usage: allowance };
-    } catch (err) {
-      await usageStore().refund(account.id, chargedAt).catch(() => {});
-      throw err;
+    // Concurrent retries of the same inputs share one debit, assessment and save.
+    if (inFlight.has(key)) return inFlight.get(key);
+    const work = analyzeAndSave().finally(() => inFlight.delete(key));
+    inFlight.set(key, work);
+    return work;
+
+    async function analyzeAndSave() {
+      const pending = currentBudget().pendingSaves.get(key);
+      // Reserve the first call before charging the daily allowance. Return it if
+      // debiting or preparing the assessment fails before Jev takes ownership.
+      let firstSlot = pending ? null : reserveModelCall(account.id, null);
+      const reservations = pending?.reservations || new Set();
+      const chargedAt = Date.now();
+      let allowance;
+      try {
+        allowance = await usageStore().take(account.id, chargedAt, { unlimited: isUnlimited(account, env) });
+        const assessment = pending?.assessment || await jev.assess(resume, { job_id: jobId, title, html: job.html }, {
+          requestId,
+          reserveModelCall(fallback) {
+            if (fallback) return reserveModelCall(account.id, reservations);
+            const release = firstSlot;
+            firstSlot = null;
+            return release;
+          },
+        });
+        const saveStarted = Date.now();
+        try {
+          const saved = await store.saveMatch(resumeId, jobId, assessment, job.hash);
+          for (const release of reservations) release();
+          currentBudget().pendingSaves.delete(key);
+          return { ...saved, usage: allowance };
+        } catch (err) {
+          // Keep only a validated result on this instance until hourly rollover.
+          // A retry rechecks ownership and can save even if the model pool is full.
+          if (!pending) currentBudget().pendingSaves.set(key, { assessment, reservations, saveStarted });
+          throw err;
+        }
+      } catch (err) {
+        if (allowance) await usageStore().refund(account.id, chargedAt).catch(() => {});
+        throw err;
+      } finally {
+        firstSlot?.();
+      }
     }
   }
 

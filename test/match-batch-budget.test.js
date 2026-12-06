@@ -28,8 +28,8 @@ function fixture(assess, limit = 8, saveMatch = async () => ({ score: 50 })) {
   });
   return {
     charges, refunds, advance: ms => { now += ms; },
-    run: id => {
-      const req = Readable.from([Buffer.from(JSON.stringify({ job_id: "example", resume_id: "resume", force: true }))]);
+    run: (id, jobId = "example") => {
+      const req = Readable.from([Buffer.from(JSON.stringify({ job_id: jobId, resume_id: "resume", force: true }))]);
       req.headers = { cookie: "fj_session=" + id, "content-type": "application/json" };
       req.method = "POST";
       return api.handle(req, "/api/match", new URLSearchParams());
@@ -62,16 +62,45 @@ test("a failure across UTC midnight refunds the exact original debit", async () 
   assert.deepEqual(f.refunds, f.charges);
 });
 
-test("a save failure refunds the original day and frees only the account slots", async () => {
-  let unavailable = true;
-  const f = fixture(reserve => { reserve(true); return {}; }, 2, async () => {
+test("save retries reuse a validated result while paid batches remain attributed to the account", async () => {
+  let unavailable = true, assessments = 0;
+  const f = fixture(reserve => {
+    assessments++;
+    reserve(false)();
+    reserve(true);
+    return {};
+  }, 4, async () => {
     if (unavailable) throw new Error("save failed");
     return { score: 50 };
   });
   await assert.rejects(f.run("a"), /save failed/);
+  await assert.rejects(f.run("a"), /save failed/);
+  assert.equal(assessments, 1);
+  await assert.rejects(f.run("a", "other"), { status: 429 });
   assert.deepEqual(f.refunds, f.charges);
   unavailable = false;
   assert.equal((await f.run("a"))[0], 200);
+  assert.equal(assessments, 2); // Only the unrelated job attempted a new assessment.
+  assert.equal((await f.run("a", "other"))[0], 200);
+});
+
+test("a full model pool refuses fresh work before debiting and still permits a save retry", async () => {
+  let unavailable = true, assessments = 0;
+  const f = fixture(reserve => { assessments++; reserve(false); return {}; }, 1, async () => {
+    if (unavailable) throw new Error("save failed");
+    return { score: 50 };
+  });
+  await assert.rejects(f.run("a"), /save failed/);
   await assert.rejects(f.run("b"), { status: 429 });
-  assert.equal(f.refunds.length, 2);
+  assert.equal(f.charges.length, 1);
+  unavailable = false;
+  assert.equal((await f.run("a"))[0], 200);
+  assert.equal(assessments, 1);
+});
+
+test("concurrent retries share one assessment and daily debit", async () => {
+  const f = fixture(reserve => { reserve(false); return {}; });
+  const results = await Promise.all([f.run("a"), f.run("a")]);
+  assert.deepEqual(results.map(r => r[0]), [200, 200]);
+  assert.equal(f.charges.length, 1);
 });
