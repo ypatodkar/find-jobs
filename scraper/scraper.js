@@ -17,12 +17,7 @@ function logoOf(logos) {
 
 const labels = (arr) => (arr || []).map((x) => (x && x.label) || x).filter(Boolean);
 
-function fmtSalary(min, max, currency, period) {
-  if (!min) return null;
-  const n = (v) => Math.round(v).toLocaleString();
-  const per = /year/i.test(period || "") ? " / year" : period ? ` / ${period.toLowerCase()}` : "";
-  return max && max !== min ? `${currency} ${n(min)}–${n(max)}${per}` : `${currency} ${n(min)}${per}`;
-}
+const { salaryRange } = require("./salary");
 const { detectAts } = require("./ats");
 const { jobId } = require("./id");
 const {
@@ -218,9 +213,7 @@ async function scrapeConsider(cfg) {
       url,
       posted: j.timeStamp || null,
       remote: !!j.remote,
-      salaryMin: s.minValue || null,
-      salaryMax: s.maxValue || null,
-      salary: fmtSalary(s.minValue, s.maxValue, s.currency?.label || "USD", s.period?.label),
+      ...salaryRange(s.minValue, s.maxValue, s.currency?.label || "USD", s.period?.label),
       seniority: deriveSeniority(j.title),
       sponsorship: sponsorship.status,
       sponsorshipEvidence: sponsorship.evidence,
@@ -360,9 +353,7 @@ async function scrapeA16z(cfg) {
           url,
           posted: j.posted_at || null,
           remote: !!j.remote,
-          salaryMin: j.salary_min || null,
-          salaryMax: j.salary_max || null,
-          salary: fmtSalary(j.salary_min, j.salary_max, j.salary_currency || "USD", j.salary_period),
+          ...salaryRange(j.salary_min, j.salary_max, j.salary_currency || "USD", j.salary_period),
           seniority: deriveSeniority(j.title),
           sponsorship: sponsorship.status,
           sponsorshipEvidence: sponsorship.evidence,
@@ -439,9 +430,7 @@ async function scrapeGreylock(cfg) {
       url,
       posted: j.createdAt || null,
       remote: j.workMode === "remote",
-      salaryMin: s.min || null,
-      salaryMax: s.max || null,
-      salary: fmtSalary(s.min, s.max, s.currency || "USD", s.period),
+      ...salaryRange(s.min, s.max, s.currency || "USD", s.period),
       seniority: deriveSeniority(j.title),
       // No description ships with the row — hasDescription only says one exists behind
       // another request — so sponsorship stays unknown rather than being guessed from
@@ -510,9 +499,7 @@ async function scrapeGetro(cfg) {
         url,
         posted: j.created_at ? new Date(j.created_at * 1000).toISOString() : null,
         remote: j.work_mode === "remote",
-        salaryMin: j.compensation_amount_min_cents ? j.compensation_amount_min_cents / 100 : null,
-        salaryMax: j.compensation_amount_max_cents ? j.compensation_amount_max_cents / 100 : null,
-        salary: fmtSalary(
+        ...salaryRange(
           j.compensation_amount_min_cents ? j.compensation_amount_min_cents / 100 : null,
           j.compensation_amount_max_cents ? j.compensation_amount_max_cents / 100 : null,
           j.compensation_currency || "USD",
@@ -659,9 +646,7 @@ async function scrapeYc() {
       url: `${YC_ORIGIN}${p.url}`,
       posted: ycPostedDate(p.createdAt, now),
       remote: /remote/i.test(p.location || ""),
-      salaryMin: pay ? pay.min : null,
-      salaryMax: pay ? pay.max : null,
-      salary: pay ? fmtSalary(pay.min, pay.max, "USD", "year") : null,
+      ...salaryRange(pay?.min, pay?.max, "USD", "year"),
       seniority: /intern/i.test(p.type || "") ? "intern" : seniority,
       sponsorship: sponsorship.status,
       sponsorshipEvidence: sponsorship.evidence,

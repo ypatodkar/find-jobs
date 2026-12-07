@@ -12,7 +12,7 @@ const { readFileSync } = require("node:fs");
 
 // Saved rows depend on local parsing and filtering as well as the upstream feed.
 const parserHash = createHash("sha256");
-for (const file of ["./ats", "./match", "./boards", "./id", "./sponsorship", "../shared/description", "./registry-pipeline"]) {
+for (const file of ["./ats", "./match", "./salary", "./boards", "./id", "./sponsorship", "../shared/description", "./registry-pipeline"]) {
   parserHash.update(readFileSync(require.resolve(file))).update("\0");
 }
 const parserVersion = parserHash.digest("hex");
@@ -25,7 +25,7 @@ function snapshotHash(co) {
 function boardRequest(co, boards, now, fallbackJobs) {
   const countries = indianOnly(co, boards) ? ["IN"] : undefined;
   // VC snapshots can supply pay for rows whose ATS posting omits it.
-  const pay = fallbackJobs.map((j) => [j.title, j.city, j.salaryMin, j.salaryMax, j.salary]);
+  const pay = fallbackJobs.map((j) => [j.job_id, j.url, j.country, j.city, j.salaryMin, j.salaryMax, j.salary]);
   const cacheVersion = createHash("sha256")
     .update(JSON.stringify([parserVersion, co.key, co.company, countries, co.meta, pay]))
     .digest("hex");
@@ -63,14 +63,22 @@ function hqOf(co, boards) {
 const indianOnly = (co, boards) => co.firms.length > 0 && co.firms.every((id) => isIndianFirm(id, boards));
 
 function recordSuccess(co, result, now, previousJobs = co.lastJobs) {
-  const prior = new Map(previousJobs.map((j) => [`${j.title}|${j.city}`.toLowerCase(), j]));
+  // VC-only ids are hashes of title and city; use an application URL to distinguish
+  // replacement postings in that case. Pay can also vary by location.
+  const payKey = (job) => {
+    const id = job.job_id && !job.job_id.includes("_vc_") ? job.job_id : job.url;
+    return id && JSON.stringify([id, job.country || "US", job.city]);
+  };
+  const prior = new Map();
+  for (const job of previousJobs) {
+    const key = payKey(job);
+    if (key && !prior.has(key) && (job.salary || job.salaryMin || job.salaryMax)) prior.set(key, job);
+  }
   co.lastJobs = result.jobs.map((job) => {
-    const old = prior.get(`${job.title}|${job.city}`.toLowerCase());
-    // An Indian row only ever takes rupee pay (match.js, inCountry).
-    const carries = old?.salaryMin && (job.country !== "IN" || /\bINR\b|₹/.test(old.salary || ""));
-    return !job.salaryMin && carries
-      ? { ...job, salaryMin: old.salaryMin, salaryMax: old.salaryMax, salary: old.salary }
-      : job;
+    if (job.salary || job.salaryMin || job.salaryMax) return job;
+    const old = prior.get(payKey(job));
+    if (!old || (job.country === "IN" && !/\bINR\b|₹/.test(old.salary || ""))) return job;
+    return { ...job, salaryMin: old.salaryMin, salaryMax: old.salaryMax, salary: old.salary };
   });
   if (result.mix) co.locationMix = result.mix;
   // Repair and manual imports also replace the saved rows and invalidate prior tags.
@@ -159,8 +167,12 @@ async function refreshRegistry(state, onEvent = () => {}, options = {}) {
       const co = findCompany(state, job, firmId);
       if (!co || !eligible(co)) continue;
       if (!fallback.has(co.id)) fallback.set(co.id, []);
-      fallback.get(co.id).push(job);
+      fallback.get(co.id).push({ ...job, lastVerifiedAt: job.lastVerifiedAt || board.lastSuccessAt, stale: !!(job.stale || board.lastError) });
     }
+  }
+  // dedupe keeps the first listing, so prefer the newest observation of each role.
+  for (const jobs of fallback.values()) {
+    jobs.sort((a, b) => Date.parse(b.lastVerifiedAt) - Date.parse(a.lastVerifiedAt) || Number(a.stale) - Number(b.stale));
   }
   for (const co of Object.values(state.companies).filter((c) => (!c.key || !c.lastAtsSuccessAt) && eligible(c))) {
     const observed = co.firms.map((id) => state.boards[id]?.lastSuccessAt).filter(Boolean).sort().at(-1);
@@ -183,7 +195,7 @@ async function refreshRegistry(state, onEvent = () => {}, options = {}) {
       if (result?.ok && result.notModified && result.etag && result.etag === co.atsCache?.etag && result.cacheVersion === co.atsCache.version) {
         markVerified(co, now);
         unchanged++;
-      } else if (result?.ok && Array.isArray(result.jobs)) recordSuccess(co, result, now, [...co.lastJobs, ...(fallback.get(co.id) || [])]);
+      } else if (result?.ok && Array.isArray(result.jobs)) recordSuccess(co, result, now, [...(fallback.get(co.id) || []), ...co.lastJobs]);
       else {
         co.consecutiveFailures = (co.consecutiveFailures || 0) + 1;
         co.lastError = result?.reason || "No valid ATS response";
@@ -207,12 +219,15 @@ async function refreshRegistry(state, onEvent = () => {}, options = {}) {
         for (const candidate of found.candidates || []) {
           const key = `${candidate.ats}:${candidate.slug}`;
           if (co.key === key) continue; // already attempted above
-          const existing = companies.find((other) => other.id !== co.id && other.key === key);
+          const result = await fetchOne({ ...atsEntry(co), ...candidate, key });
+          if (!result.ok || !Array.isArray(result.jobs)) { reason = result.reason || "Invalid replacement board response"; continue; }
+          // Another repair may have claimed this key or merged this company during the fetch.
+          // Read the current registry and commit the claim without yielding.
+          if (!state.companies[co.id]) return;
+          const existing = Object.values(state.companies).find((other) => other.id !== co.id && other.key === key);
           const sameCompany = existing && existing.company.toLowerCase() === co.company.toLowerCase() &&
             ((co.meta.domain && co.meta.domain === existing.meta.domain) || co.firms.some((id) => existing.firms.includes(id)));
           if (existing && !sameCompany) { reason = `Board already belongs to ${existing.company}; review company identity`; continue; }
-          const result = await fetchOne({ ...atsEntry(co), ...candidate, key });
-          if (!result.ok || !Array.isArray(result.jobs)) { reason = result.reason || "Invalid replacement board response"; continue; }
           if (existing) {
             co.firms = [...new Set([...co.firms, ...existing.firms])];
             co.sources = [...new Set([...co.sources, ...existing.sources])];
@@ -257,10 +272,13 @@ async function refreshRegistry(state, onEvent = () => {}, options = {}) {
   let atsJobs = 0, boardJobs = 0, retained = 0;
   const active = Object.values(state.companies).filter(eligible);
   for (const co of active) {
-    const stale = !!co.lastError || due(co.lastSuccessAt, DAY, now);
     const hq = hqOf(co, boards);
     // inCountry again here, for rows a board snapshot or an older run saved.
-    const jobs = co.lastJobs.map((j) => inCountry({ ...j, ...co.meta, company: co.company, hq, lastVerifiedAt: co.lastSuccessAt, stale }));
+    const jobs = co.lastJobs.map((j) => {
+      const lastVerifiedAt = j.lastVerifiedAt || co.lastSuccessAt;
+      const stale = !!(j.stale || co.lastError) || due(lastVerifiedAt, DAY, now);
+      return inCountry({ ...j, ...co.meta, company: co.company, hq, lastVerifiedAt, stale });
+    });
     const firms = co.firms.filter((id) => results.firms[id]);
     if (!firms.length) results.directJobs.push(...jobs);
     for (const firmId of firms) {

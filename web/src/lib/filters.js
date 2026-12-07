@@ -1,10 +1,6 @@
 // What the filters are and how they narrow the list: the dimensions, filtering, the
 // counts beside each option, and the URL parameters a filtered view is shared with.
-import { ROLE_LABELS } from "./jobs.js";
-
-const DAY_MS = 86400000;
-const startOfDay = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x.getTime(); };
-const ageInDays = (iso) => (iso ? Math.floor((startOfDay(Date.now()) - startOfDay(new Date(iso))) / DAY_MS) : null);
+import { ageInDays, ROLE_LABELS } from "./jobs.js";
 
 export const DATE_RANGES = [
   { k: "all", label: "Any time", days: null },
@@ -83,7 +79,7 @@ export function filterJobs(jobs, f, dims, { skip = null, seen = null, openedComp
     }
     if (range && range.days !== null) {
       const a = ageInDays(j.posted);
-      if (a === null || a >= range.days) return false;
+      if (!Number.isFinite(a) || a >= range.days) return false;
     }
     if (floor && floor.min > 0 && (j.salaryMax || j.salaryMin || 0) < floor.min) return false;
     if (q && !j.title.toLowerCase().includes(q) && !j.company.toLowerCase().includes(q)) return false;
