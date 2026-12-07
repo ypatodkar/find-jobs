@@ -269,6 +269,18 @@ test("a stable ATS id can recover board pay through the same posting URL and loc
   assert.deepEqual(co.lastJobs.map((j) => j.salaryMin), [180000, undefined, undefined]);
 });
 
+test("a paid board copy cannot bridge a reused URL with conflicting saved ATS ids", () => {
+  const url = "https://acme.recruitee.com/o/backend-engineer";
+  const board = job({ url, job_id: "acme_vc_1234", salaryMin: 180000 });
+  const old = job({ url, job_id: "acme_recruitee_1" });
+  const replacement = job({ url, job_id: "acme_recruitee_2" });
+  const co = { lastJobs: [board, old] };
+  recordSuccess(co, { jobs: [replacement] }, now);
+  assert.equal(co.lastJobs[0].salaryMin, undefined);
+  recordSuccess(co, { jobs: [replacement] }, now, [board, ...co.lastJobs]);
+  assert.equal(co.lastJobs[0].salaryMin, undefined, "a later refresh still rejects the stale board salary");
+});
+
 test("discovery snapshots retain Indian pay across a later ATS refresh, including older snapshots", async () => {
   const state = seeded();
   const opening = job({ job_id: "acme_ashby_2", url: "https://jobs.ashbyhq.com/acme/2", city: "Bengaluru", country: "IN" });

@@ -19,7 +19,7 @@ const parserVersion = parserHash.digest("hex");
 
 // An older scraper can replace these fields while preserving an unknown atsCache.
 function snapshotHash(co) {
-  return createHash("sha256").update(JSON.stringify([co.lastJobs, co.locationMix])).digest("hex");
+  return createHash("sha256").update(JSON.stringify([co.lastJobs, co.locationMix, co.ambiguousPayUrls])).digest("hex");
 }
 
 function boardRequest(co, boards, now, fallbackJobs) {
@@ -72,23 +72,35 @@ function payKey(job, identity) {
 
 function recordSuccess(co, result, now, previousJobs = co.lastJobs) {
   const byId = new Map(), byUrl = new Map();
+  const owners = new Map(), ambiguous = new Set(co.ambiguousPayUrls || []);
+  const currentUrls = new Set();
+  function observeUrl(job) {
+    const url = payKey(job, job.url), id = stablePostingId(job);
+    if (url && id) {
+      if (owners.has(url) && owners.get(url) !== id) ambiguous.add(url);
+      owners.set(url, id);
+    }
+    return url;
+  }
   for (const job of previousJobs) {
+    const url = observeUrl(job);
     if (!job.salary && !job.salaryMin && !job.salaryMax) continue;
     const id = payKey(job, stablePostingId(job));
     if (id && !byId.has(id)) byId.set(id, job);
-    const url = payKey(job, job.url);
-    if (url) {
-      if (!byUrl.has(url)) byUrl.set(url, []);
-      byUrl.get(url).push(job);
-    }
+    if (url && !byUrl.has(url)) byUrl.set(url, job);
   }
+  for (const job of result.jobs) {
+    const url = observeUrl(job);
+    if (url) currentUrls.add(url);
+  }
+  // A reused URL remains ambiguous on the next refresh, after the old ATS row
+  // has disappeared. Keep this history only for URLs that are still listed.
+  co.ambiguousPayUrls = [...ambiguous].filter((url) => currentUrls.has(url));
   co.lastJobs = result.jobs.map((job) => {
     if (job.salary || job.salaryMin || job.salaryMax) return job;
-    const id = stablePostingId(job);
-    // An exact URL bridges sources when either lacks an ATS id. Two different
-    // stable ids still identify different postings, even if a URL was reused.
-    const old = byId.get(payKey(job, id)) ||
-      byUrl.get(payKey(job, job.url))?.find((previous) => !id || !stablePostingId(previous));
+    const url = payKey(job, job.url);
+    const old = byId.get(payKey(job, stablePostingId(job))) ||
+      (!ambiguous.has(url) && byUrl.get(url));
     if (!old || (job.country === "IN" && !/\bINR\b|₹/.test(old.salary || ""))) return job;
     return { ...job, salaryMin: old.salaryMin, salaryMax: old.salaryMax, salary: old.salary };
   });
