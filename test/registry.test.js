@@ -260,6 +260,33 @@ test("a replacement posting cannot inherit pay by title and city, and explicit p
   assert.equal(co.lastJobs[2].salary, old.salary);
 });
 
+test("a stable ATS id can recover board pay through the same posting URL and location", () => {
+  const url = "https://acme.recruitee.com/o/backend-engineer";
+  const board = job({ url, source: "board", job_id: "acme_vc_2ada4e13", salaryMin: 180000 });
+  const incoming = job({ url, job_id: "acme_recruitee_123" });
+  const co = { lastJobs: [board] };
+  recordSuccess(co, { jobs: [incoming, { ...incoming, city: "Austin" }, { ...incoming, url: url + "-ii" }] }, now);
+  assert.deepEqual(co.lastJobs.map((j) => j.salaryMin), [180000, undefined, undefined]);
+});
+
+test("discovery snapshots retain Indian pay across a later ATS refresh, including older snapshots", async () => {
+  const state = seeded();
+  const opening = job({ job_id: "acme_ashby_2", url: "https://jobs.ashbyhq.com/acme/2", city: "Bengaluru", country: "IN" });
+  const board = { ...opening, source: "board", salary: "INR 5,600,000 / year", salaryMin: 5600000 };
+  await refreshRegistry(state, () => {}, options({
+    discoveryOnly: true, forceDiscovery: true, scrapeFirm: async () => ({ status: "ok", jobs: [board] }),
+  }));
+  assert.equal(state.boards.vc.jobs[0].country, "IN");
+  for (const legacy of [false, true]) {
+    const restored = JSON.parse(JSON.stringify(state));
+    if (legacy) delete restored.boards.vc.jobs[0].country;
+    const result = await refreshRegistry(restored, () => {}, options({
+      jobsOnly: true, fetchAll: async () => new Map([["ashby:acme", { ok: true, jobs: [opening] }]]),
+    }));
+    assert.equal(result.firms.vc.jobs[0].salaryMin, 5600000);
+  }
+});
+
 test("concurrent repairs can publish a hiring board for only one employer", async () => {
   const state = emptyState();
   for (const company of ["Acme", "Second"]) {

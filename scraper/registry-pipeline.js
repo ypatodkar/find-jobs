@@ -1,7 +1,7 @@
 const { BOARDS } = require("./boards");
 const { scrapeFirm } = require("./scraper");
 const { fetchAll, fetchCompany } = require("./ats");
-const { dedupe, isBlockedCompany, companyCountry, inCountry } = require("./match");
+const { dedupe, isBlockedCompany, companyCountry, inCountry, matchIndiaCity } = require("./match");
 const { resolveCareers } = require("./careers");
 const { DAY, DISCOVERY_INTERVAL, REPAIR_INTERVAL, due, ingestBoard, findCompany, atsEntry, compactBoardJobs } = require("./registry");
 const { INDIA_PORTFOLIOS, isIndianFirm } = require("./india");
@@ -62,21 +62,33 @@ function hqOf(co, boards) {
 // added for India never changes the US list.
 const indianOnly = (co, boards) => co.firms.length > 0 && co.firms.every((id) => isIndianFirm(id, boards));
 
+// A VC hash identifies a title and city, not an individual posting.
+const stablePostingId = (job) => job.job_id && !job.job_id.includes("_vc_") ? job.job_id : null;
+function payKey(job, identity) {
+  // Older compact snapshots kept the normalized city but dropped its country.
+  const country = job.country || (matchIndiaCity([job.city]) ? "IN" : "US");
+  return identity && JSON.stringify([identity, country, job.city]);
+}
+
 function recordSuccess(co, result, now, previousJobs = co.lastJobs) {
-  // VC-only ids are hashes of title and city; use an application URL to distinguish
-  // replacement postings in that case. Pay can also vary by location.
-  const payKey = (job) => {
-    const id = job.job_id && !job.job_id.includes("_vc_") ? job.job_id : job.url;
-    return id && JSON.stringify([id, job.country || "US", job.city]);
-  };
-  const prior = new Map();
+  const byId = new Map(), byUrl = new Map();
   for (const job of previousJobs) {
-    const key = payKey(job);
-    if (key && !prior.has(key) && (job.salary || job.salaryMin || job.salaryMax)) prior.set(key, job);
+    if (!job.salary && !job.salaryMin && !job.salaryMax) continue;
+    const id = payKey(job, stablePostingId(job));
+    if (id && !byId.has(id)) byId.set(id, job);
+    const url = payKey(job, job.url);
+    if (url) {
+      if (!byUrl.has(url)) byUrl.set(url, []);
+      byUrl.get(url).push(job);
+    }
   }
   co.lastJobs = result.jobs.map((job) => {
     if (job.salary || job.salaryMin || job.salaryMax) return job;
-    const old = prior.get(payKey(job));
+    const id = stablePostingId(job);
+    // An exact URL bridges sources when either lacks an ATS id. Two different
+    // stable ids still identify different postings, even if a URL was reused.
+    const old = byId.get(payKey(job, id)) ||
+      byUrl.get(payKey(job, job.url))?.find((previous) => !id || !stablePostingId(previous));
     if (!old || (job.country === "IN" && !/\bINR\b|₹/.test(old.salary || ""))) return job;
     return { ...job, salaryMin: old.salaryMin, salaryMax: old.salaryMax, salary: old.salary };
   });
