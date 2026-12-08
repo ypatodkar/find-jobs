@@ -87,6 +87,27 @@ const server=http.createServer((req,res)=>{
   const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.woff2':'font/woff2'};
   res.writeHead(200,{'content-type':mime[path.extname(file)]||'application/octet-stream'});fs.createReadStream(file).pipe(res);
 });
+async function checkPinnedCompany(page, header) {
+  const anchor = await header.evaluate(el => el.parentElement.getBoundingClientRect().top + scrollY);
+  for (const depth of [1200, 800]) {
+    await page.evaluate(y => window.scrollTo(0, y), anchor + depth);
+    await page.waitForFunction(() => {
+      const toolbar = document.querySelector('#job-search-bar') || document.querySelector('#job-controls');
+      const button = document.querySelector('.cg-head[data-company="Engineering Company"]');
+      const rect = button.getBoundingClientRect();
+      return Math.abs(rect.top - toolbar.getBoundingClientRect().bottom) < 2 &&
+        button.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+    });
+  }
+  await page.screenshot({path:path.join(artifactDir, `company-pinned-${page.viewportSize().width}.png`)});
+  await header.click();
+  assert.equal(await header.getAttribute('aria-expanded'), 'false', 'one click collapses the pinned company');
+  assert.equal(await header.evaluate(el => el.parentElement.querySelector('.cg-body')), null);
+  const rect = await header.boundingBox();
+  assert.ok(rect.y >= 0 && rect.y < page.viewportSize().height, 'the collapsed company stays in view');
+  await header.press('Enter');
+  assert.equal(await header.getAttribute('aria-expanded'), 'true', 'the same button reopens the company');
+}
 async function main(){
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
   const base=`http://127.0.0.1:${server.address().port}`;
@@ -646,6 +667,7 @@ async function main(){
     assert.equal(await page.locator('.cgroup:has(.cg-head[data-company="Engineering Company"]) .job[data-job-id]').count(),138,'opening a company lists its roles');
     assert.equal(await page.locator('.cgroup.is-open .job-company').count(),0,'rows in a card do not repeat the company');
     assert.equal(await bigCo.evaluate(el=>el===document.activeElement),true,'focus stays on the company after it opens');
+    await checkPinnedCompany(page, bigCo);
     await page.screenshot({path:path.join(artifactDir,'companies-1440.png')});
     await page.locator('.cgroup.is-open .job[data-job-id="job_2"] .job-title').click();
     assert.equal(await page.locator('#detail-title').textContent(),'Software Engineer, Platform 3','a role in a card opens in the pane');
@@ -766,6 +788,7 @@ async function main(){
     await mobile.locator('#view-grouped').click();
     const company=mobile.locator('.cg-head[data-company="Engineering Company"]');
     await company.click();
+    await checkPinnedCompany(mobile, company);
     const groupedRole=mobile.locator('.cg-body .job[data-job-id="job_2"] .job-title');
     await groupedRole.scrollIntoViewIfNeeded();
     const companyScroll=await mobile.evaluate(()=>scrollY),companyUrl=mobile.url();
