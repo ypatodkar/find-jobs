@@ -135,8 +135,8 @@ function compactBoardJobs(state) {
       if (!byKey.has(boardKey(job))) return job;
       // The authoritative full posting is already saved once on the company. VC
       // copies only need identity and compensation for future merges.
-      const { company, title, city, url, job_id, domain, salaryMin, salaryMax, salary } = job;
-      return { company, title, city, url, job_id, domain, salaryMin, salaryMax, salary };
+      const { company, title, city, country, url, job_id, domain, salaryMin, salaryMax, salary } = job;
+      return { company, title, city, country, url, job_id, domain, salaryMin, salaryMax, salary };
     });
   }
 }
@@ -168,9 +168,15 @@ async function loadState(file = STATE_FILE, { seedFile = SEED_FILE, portfolioSee
   const state = saved ? validateState(saved) : emptyState();
   const seed = await readJson(seedFile, { companies: [] });
   for (const co of seed.companies || []) {
-    if (state.companies[co.id] || (co.key && Object.values(state.companies).some((c) => c.key === co.key))) continue;
-    const existing = findCompany(state, { company: co.company, ...co.meta, url: co.careersUrl }, co.firms?.[0]);
+    const owner = co.key && Object.values(state.companies).find((c) => c.key === co.key);
+    const existing = state.companies[co.id] || owner || findCompany(state, { company: co.company, ...co.meta, url: co.careersUrl }, co.firms?.[0]);
     if (existing) {
+      if (!existing.key && co.key && !owner) {
+        existing.key = co.key;
+        existing.ats = co.ats;
+        existing.slug = co.slug;
+        existing.careersUrl = co.careersUrl || existing.careersUrl;
+      }
       existing.firms = [...new Set([...existing.firms, ...co.firms])];
       existing.sources = [...new Set([...existing.sources, ...co.sources])];
       continue;

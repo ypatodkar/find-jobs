@@ -40,9 +40,13 @@ const ACQUIRED_BY = {
 };
 export const acquirerOf = (company) => ACQUIRED_BY[String(company || "").toLowerCase().replace(/[^a-z0-9]/g, "")] || null;
 
-const startOfDay = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x.getTime(); };
-const ageInDays = (iso) => (iso ? Math.floor((startOfDay(Date.now()) - startOfDay(new Date(iso))) / DAY_MS) : null);
-const dayOf = (j) => (j.posted ? startOfDay(new Date(j.posted)) : 0);
+// Compare local calendar dates independently of the length of the day at a DST change.
+function calendarDay(value) {
+  const date = new Date(value);
+  return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / DAY_MS;
+}
+export const ageInDays = (iso) => iso ? calendarDay(Date.now()) - calendarDay(iso) : null;
+const dayOf = (j) => j.posted ? calendarDay(j.posted) : 0;
 
 export function relativeDate(iso) {
   const days = ageInDays(iso);

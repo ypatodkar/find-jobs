@@ -6,6 +6,7 @@
 const { BOARDS } = require("./boards");
 const { refreshRegistry } = require("./registry-pipeline");
 const { emptyState } = require("./registry");
+const { hasIncompatiblePay } = require("./salary");
 
 async function runScrape(onEvent = () => {}, options = {}) {
   return refreshRegistry(options.state || emptyState(), onEvent, options);
@@ -128,6 +129,10 @@ function publicJob(job, described) {
     out[k] = v;
   }
   if (described && described.has(job.job_id)) out.described = true;
+  if (hasIncompatiblePay(job)) {
+    delete out.salaryMin;
+    delete out.salaryMax;
+  }
   return out;
 }
 

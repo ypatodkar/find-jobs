@@ -11,6 +11,7 @@
 // being dropped.
 
 const { keep, placeRows, countryMix, deriveSeniority, isBlockedCompany } = require("./match");
+const { salaryRange } = require("./salary");
 const { jobId } = require("./id");
 const { classifySponsorship, toPlainText } = require("./sponsorship");
 const { toDisplayHtml } = require("../shared/description");
@@ -158,12 +159,10 @@ const place = (...parts) => parts.filter(Boolean).join(", ");
 // SmartRecruiters and Workable give a country code; the location matchers want a name.
 const COUNTRY_NAMES = { in: "India", us: "United States" };
 
-function money(range) {
-  if (!range || range.min == null) return null;
-  const fmt = (n) => Math.round(n).toLocaleString();
-  const cur = range.currency || "USD";
-  const per = /year/i.test(range.interval || "") ? " / year" : "";
-  return range.max ? `${cur} ${fmt(range.min)}–${fmt(range.max)}${per}` : `${cur} ${fmt(range.min)}${per}`;
+function ashbySalary(compensation) {
+  const salaries = (compensation?.summaryComponents || []).filter((c) => c.compensationType === "Salary" && c.minValue > 0);
+  const s = salaries.find((c) => /year/i.test(c.interval || "")) || salaries[0];
+  return salaryRange(s?.minValue, s?.maxValue > s?.minValue ? s.maxValue : null, s?.currencyCode, s?.interval);
 }
 
 
@@ -177,7 +176,7 @@ function postalPlace(address) {
 }
 
 const SINGLE_RESPONSE_BOARDS = {
-  ashby: singleResponseBoard((slug) => `https://api.ashbyhq.com/posting-api/job-board/${slug}`, (data) => {
+  ashby: singleResponseBoard((slug) => `https://api.ashbyhq.com/posting-api/job-board/${slug}?includeCompensation=true`, (data) => {
     if (!Array.isArray(data?.jobs)) throw new Error("invalid Ashby jobs response");
     return data.jobs.filter((j) => j.isListed !== false).map((j) => ({
       id: j.id || null,
@@ -199,7 +198,7 @@ const SINGLE_RESPONSE_BOARDS = {
       url: j.jobUrl || j.applyUrl,
       posted: j.publishedAt || null,
       remote: j.isRemote === true || /remote/i.test(j.workplaceType || ""),
-      salary: null,
+      ...ashbySalary(j.compensation),
       description: j.descriptionPlain || j.descriptionHtml || "",
       // The HTML for display: it keeps the paragraphs and lists the plain text loses.
       displayDescription: j.descriptionHtml || j.descriptionPlain || "",
@@ -232,9 +231,7 @@ const SINGLE_RESPONSE_BOARDS = {
         url: j.hostedUrl || j.applyUrl,
         posted: j.createdAt ? new Date(j.createdAt).toISOString() : null,
         remote: /remote/i.test(j.workplaceType || ""),
-        salaryMin: j.salaryRange?.min || null,
-        salaryMax: j.salaryRange?.max || null,
-        salary: money(j.salaryRange),
+        ...salaryRange(j.salaryRange?.min, j.salaryRange?.max, j.salaryRange?.currency, j.salaryRange?.interval),
         description: [
           j.descriptionPlain,
           j.descriptionBodyPlain,

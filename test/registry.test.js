@@ -3,8 +3,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
-const { emptyState, observeCompany, seedResults, loadState, atomicJson, withStateLock } = require("../scraper/registry");
-const { refreshRegistry } = require("../scraper/registry-pipeline");
+const { emptyState, observeCompany, seedResults, seedPayload, loadState, atomicJson, withStateLock } = require("../scraper/registry");
+const { refreshRegistry, recordSuccess } = require("../scraper/registry-pipeline");
 const { resolveCareers, privateAddress } = require("../scraper/careers");
 const { fetchCompany, detectAts } = require("../scraper/ats");
 const { mergeJobs } = require("../scraper/pipeline");
@@ -244,6 +244,157 @@ test("a newly discovered ATS failure keeps its fresh VC fallback and compensatio
   assert.equal(result.firms.vc.jobs[0].description, "A complete description");
   const next = await refreshRegistry(state, () => {}, options({ jobsOnly: true }));
   assert.equal(next.firms.vc.jobs[0].salaryMin, 100000);
+});
+
+test("a replacement posting cannot inherit pay by title and city, and explicit pay wins", () => {
+  const old = job({ salaryMin: 180000, salaryMax: 210000, salary: "USD 180,000–210,000 / year" });
+  const co = { lastJobs: [old] };
+  const cad = "CAD 100,000–120,000 / year";
+  recordSuccess(co, { jobs: [
+    job({ job_id: "j2", salary: null }), job({ salary: cad, salaryMin: null }),
+    job({ title: "Renamed Engineer" }),
+  ] }, now);
+  assert.equal(co.lastJobs[0].salary, null);
+  assert.equal(co.lastJobs[1].salary, cad);
+  assert.equal(co.lastJobs[1].salaryMin, null);
+  assert.equal(co.lastJobs[2].salary, old.salary);
+});
+
+test("a stable ATS id can recover board pay through the same posting URL and location", () => {
+  const url = "https://acme.recruitee.com/o/backend-engineer";
+  const board = job({ url, source: "board", job_id: "acme_vc_2ada4e13", salaryMin: 180000 });
+  const incoming = job({ url, job_id: "acme_recruitee_123" });
+  const co = { lastJobs: [board] };
+  recordSuccess(co, { jobs: [incoming, { ...incoming, city: "Austin" }, { ...incoming, url: url + "-ii" }] }, now);
+  assert.deepEqual(co.lastJobs.map((j) => j.salaryMin), [180000, undefined, undefined]);
+});
+
+test("a paid board copy cannot bridge a reused URL with conflicting saved ATS ids", () => {
+  const url = "https://acme.recruitee.com/o/backend-engineer";
+  const board = job({ url, job_id: "acme_vc_1234", salaryMin: 180000 });
+  const old = job({ url, job_id: "acme_recruitee_1" });
+  const replacement = job({ url, job_id: "acme_recruitee_2" });
+  const co = { lastJobs: [board, old] };
+  recordSuccess(co, { jobs: [replacement] }, now);
+  assert.equal(co.lastJobs[0].salaryMin, undefined);
+  recordSuccess(co, { jobs: [replacement] }, now, [board, ...co.lastJobs]);
+  assert.equal(co.lastJobs[0].salaryMin, undefined, "a later refresh still rejects the stale board salary");
+});
+
+test("discovery snapshots retain Indian pay across a later ATS refresh, including older snapshots", async () => {
+  const state = seeded();
+  const opening = job({ job_id: "acme_ashby_2", url: "https://jobs.ashbyhq.com/acme/2", city: "Bengaluru", country: "IN" });
+  const board = { ...opening, source: "board", salary: "INR 5,600,000 / year", salaryMin: 5600000 };
+  await refreshRegistry(state, () => {}, options({
+    discoveryOnly: true, forceDiscovery: true, scrapeFirm: async () => ({ status: "ok", jobs: [board] }),
+  }));
+  assert.equal(state.boards.vc.jobs[0].country, "IN");
+  for (const legacy of [false, true]) {
+    const restored = JSON.parse(JSON.stringify(state));
+    if (legacy) delete restored.boards.vc.jobs[0].country;
+    const result = await refreshRegistry(restored, () => {}, options({
+      jobsOnly: true, fetchAll: async () => new Map([["ashby:acme", { ok: true, jobs: [opening] }]]),
+    }));
+    assert.equal(result.firms.vc.jobs[0].salaryMin, 5600000);
+  }
+});
+
+test("concurrent repairs can publish a hiring board for only one employer", async () => {
+  const state = emptyState();
+  for (const company of ["Acme", "Second"]) {
+    const domain = company.toLowerCase() + ".test";
+    observeCompany(state, job({ company, domain, url: `https://${domain}/careers` }), { now: initial });
+  }
+  const candidate = { ats: "lever", slug: "acme", url: "https://jobs.lever.co/acme" };
+  let started = 0, release;
+  const bothFetching = new Promise((resolve) => { release = resolve; });
+  const result = await refreshRegistry(state, () => {}, options({
+    jobsOnly: true, resolveCareers: async () => ({ candidates: [candidate] }),
+    fetchCompany: async () => {
+      if (++started === 2) release();
+      await bothFetching;
+      return { ok: true, jobs: [job({ url: candidate.url + "/1" })] };
+    },
+  }));
+  assert.equal(result.repair.resolved, 1);
+  assert.match(result.repair.errors[0].reason, /already belongs/);
+  assert.equal(Object.values(state.companies).filter((co) => co.key === "lever:acme").length, 1);
+  assert.equal(result.directJobs.length, 1);
+});
+
+test("fallback roles retain the dates of the boards that actually listed them", async () => {
+  const state = emptyState();
+  const old = job({ url: "https://acme.test/1", source: "board" });
+  const repeated = { ...old, job_id: "j2", title: "Frontend Engineer", url: "https://acme.test/2" };
+  for (const firmId of ["vc", "second"]) observeCompany(state, old, { now: initial, firmId });
+  state.boards.vc = { jobs: [old, repeated], lastSuccessAt: initial, lastError: "timeout" };
+  state.boards.second = { jobs: [repeated], lastSuccessAt: now };
+  const result = await refreshRegistry(state, () => {}, options({ jobsOnly: true, repairLimit: 0 }));
+  const byId = new Map(result.firms.vc.jobs.map((j) => [j.job_id, j]));
+  assert.equal(byId.get("j1").lastVerifiedAt, initial);
+  assert.equal(byId.get("j1").stale, true);
+  assert.equal(byId.get("j2").lastVerifiedAt, now);
+  assert.equal(byId.get("j2").stale, false);
+});
+
+test("restoring a seed connects an unresolved company and preserves its saved observations", async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "registry-seed-upgrade-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "state.json"), seedFile = path.join(dir, "seed.json");
+  const state = emptyState();
+  const co = observeCompany(state, job({ url: "https://acme.test/jobs" }), { now: initial });
+  co.lastJobs = [job()];
+  co.lastSuccessAt = initial;
+  await atomicJson(file, state);
+  observeCompany(state, job(), { now, firmId: "vc" });
+  await atomicJson(seedFile, seedPayload(state));
+  const restored = (await loadState(file, { seedFile })).companies[co.id];
+  assert.deepEqual([restored.key, restored.ats, restored.slug], ["ashby:acme", "ashby", "acme"]);
+  assert.deepEqual(restored.firms, ["vc"]);
+  assert.deepEqual(restored.lastJobs, co.lastJobs);
+  assert.equal(restored.lastSuccessAt, initial);
+});
+
+test("Lever pay keeps its published units and only annual USD qualifies for the salary filter", async (t) => {
+  const { filterJobs, emptyFilters } = await import("../web/src/lib/filters.js");
+  const { allJobsPayload } = require("../scraper/pipeline");
+  const ranges = [
+    { currency: "CAD", interval: "per-year" }, { currency: "USD", interval: "per-year" },
+    { currency: "USD", interval: "per-month" },
+  ];
+  t.mock.method(global, "fetch", async () => Response.json(ranges.map((range, i) => ({
+    id: String(i), text: "Backend Engineer", categories: { location: "San Francisco, CA" },
+    salaryRange: { ...range, min: 180000, max: 220000 },
+  }))));
+  const { jobs } = await fetchCompany({ ats: "lever", slug: "acme", company: "Acme", meta: {} });
+  const qualify = (rows) => filterJobs(rows, { ...emptyFilters(), salary: "200" }, []);
+  assert.deepEqual(qualify(jobs), [jobs[1]]);
+  assert.equal(jobs[0].salary, "CAD 180,000–220,000 / year");
+  assert.equal(jobs[2].salary, "USD 180,000–220,000 / month");
+  const legacy = { ...jobs[0], salaryMin: 180000, salaryMax: 220000 };
+  assert.deepEqual(qualify(allJobsPayload({ directJobs: [legacy] }).jobs), []);
+});
+
+test("annual rupee pay stays comparable on the India feed only", async (t) => {
+  const { allJobsPayload } = require("../scraper/pipeline");
+  t.mock.method(global, "fetch", async (url) => {
+    assert.equal(new URL(url).searchParams.get("includeCompensation"), "true");
+    return Response.json({ jobs: [{
+      id: "india-pay", title: "Backend Engineer", location: "San Francisco, CA",
+      secondaryLocations: [{ location: "Bengaluru, India" }],
+      compensation: { summaryComponents: [{
+        compensationType: "Salary", interval: "1 YEAR", currencyCode: "INR", minValue: 5600000, maxValue: 7350000,
+      }] },
+    }] });
+  });
+  const { jobs } = await fetchCompany({ ats: "ashby", slug: "acme", company: "Acme", meta: {} });
+  const data = { directJobs: jobs };
+  const [us] = allJobsPayload(data, null, "US").jobs;
+  const [india] = allJobsPayload(data, null, "IN").jobs;
+  assert.equal(us.salaryMax, undefined);
+  assert.equal(india.salaryMax, 7350000);
+  const { compactPay } = await import("../web/src/lib/jobs.js");
+  assert.equal(compactPay(india), "₹56–73.5 LPA");
 });
 
 test("repair can consolidate a new board already discovered for the same employer", async () => {
