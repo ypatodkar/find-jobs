@@ -7,7 +7,7 @@
 // company. So this is a plain disclosure button with aria-expanded rather than a
 // Collapsible, whose open content would also count as an open overlay to the ↑ / ↓
 // handler.
-import { Fragment, useState } from "react";
+import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDownIcon, EyeIcon, MapPinIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
@@ -44,13 +44,64 @@ export default function CompanyCard({ group: g, open, onToggle, selectedId, onSe
     g.newest ? relativeDate(new Date(g.newest).toISOString()) : null,
   ].filter(Boolean);
 
+  const headerRef = useRef(null);
+  const pinnedTop = useRef(null);
+  useLayoutEffect(() => {
+    const header = headerRef.current;
+    if (!open) {
+      if (pinnedTop.current !== null) {
+        // Keep the collapsed company in view when a long list disappears above us.
+        window.scrollBy({ top: header.getBoundingClientRect().top - pinnedTop.current, behavior: "instant" });
+        pinnedTop.current = null;
+      }
+      return;
+    }
+    const card = header.parentElement;
+    const measure = () => card.style.setProperty("--company-header-height", header.offsetHeight + "px");
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(header);
+    return () => observer.disconnect();
+  }, [open]);
+
+  const toggle = () => {
+    const header = headerRef.current;
+    const top = header.getBoundingClientRect().top;
+    if (open && top > header.parentElement.getBoundingClientRect().top + 2) pinnedTop.current = top;
+    onToggle(g.company, header);
+  };
+
+  const factList = facts.length || opened ? (
+    <span className="cg-facts text-sm text-muted-foreground">
+      <DotList items={[
+        ...facts.map((f) => ({ key: f, className: "cg-fact", node: f })),
+        ...(opened ? [{
+          key: "opened", className: "job-company-opened",
+          node: <><EyeIcon aria-hidden="true" className="mr-1 inline size-3.5 align-[-0.15em]" />{openedLabel(opened)}</>,
+        }] : []),
+      ]} />
+    </span>
+  ) : null;
+  const cityList = cities.length ? (
+    <span className="cg-cities text-sm text-muted-foreground">
+      <span className="cg-label sr-only">Hiring in </span>
+      <MapPinIcon aria-hidden="true" className="mr-1 inline size-3.5 align-[-0.15em]" />
+      <DotList items={cities.map(([c, k]) => ({
+        key: c, className: "cg-city",
+        node: <>{c}{n > 1 ? <>&nbsp;<span className="cg-n tabular text-muted-foreground">{k}</span></> : null}</>,
+      }))} />
+    </span>
+  ) : null;
+
   return (
-    <section className={cn("cgroup overflow-hidden rounded-xl border bg-card text-card-foreground", open && "is-open")}>
+    <section className={cn("cgroup overflow-clip rounded-xl border bg-card text-card-foreground", open && "is-open")}>
       <button
-        className="cg-head group/head flex w-full cursor-pointer flex-col gap-1.5 px-4 py-3 text-left transition-colors outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring focus-visible:ring-inset motion-reduce:transition-none"
-        type="button" data-company={g.company} aria-expanded={open} onClick={(e) => onToggle(g.company, e.currentTarget)}
+        ref={headerRef}
+        className={cn("cg-head group/head flex w-full cursor-pointer flex-col gap-1.5 px-4 py-3 text-left transition-colors outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring focus-visible:ring-inset motion-reduce:transition-none",
+          open && "sticky top-[calc(var(--header-height)+var(--toolbar-height,0px))] z-10 bg-card shadow-sm")}
+        type="button" data-company={g.company} aria-expanded={open} onClick={toggle}
       >
-        <span className="cg-top flex w-full items-start gap-3">
+        <span className="cg-top flex w-full items-center gap-3">
           {/* Contained, not cropped: logos are wordmarks and squares alike. Grey until
               looked at, so a column of brand colours does not shout over the list. */}
           {g.logo && !logoFailed ? (
@@ -63,17 +114,7 @@ export default function CompanyCard({ group: g, open, onToggle, selectedId, onSe
           )}
           <span className="cg-heading flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="cg-name text-[15px] leading-snug font-medium [overflow-wrap:anywhere]">{g.company}<AcquiredNote company={g.company} /></span>
-            {facts.length || opened ? (
-              <span className="cg-facts text-sm text-muted-foreground">
-                <DotList items={[
-                  ...facts.map((f) => ({ key: f, className: "cg-fact", node: f })),
-                  ...(opened ? [{
-                    key: "opened", className: "job-company-opened",
-                    node: <><EyeIcon aria-hidden="true" className="mr-1 inline size-3.5 align-[-0.15em]" />{openedLabel(opened)}</>,
-                  }] : []),
-                ]} />
-              </span>
-            ) : null}
+            {!open && factList}
           </span>
           <Badge variant="secondary" className="cg-count tabular mt-0.5">{n} role{n === 1 ? "" : "s"}</Badge>
           <ChevronDownIcon aria-hidden="true"
@@ -81,20 +122,14 @@ export default function CompanyCard({ group: g, open, onToggle, selectedId, onSe
         </span>
         {/* Under the name, so it lines up with it rather than with the logo. A pin, not a
             bold label: the cities are a fact like the ones above, not a heading. */}
-        {cities.length ? (
-          <span className="cg-cities pl-12 text-sm text-muted-foreground">
-            <span className="cg-label sr-only">Hiring in </span>
-            <MapPinIcon aria-hidden="true" className="mr-1 inline size-3.5 align-[-0.15em]" />
-            <DotList items={cities.map(([c, k]) => ({
-              key: c, className: "cg-city",
-              node: <>{c}{n > 1 ? <>&nbsp;<span className="cg-n tabular text-muted-foreground">{k}</span></> : null}</>,
-            }))} />
-          </span>
-        ) : null}
+        {!open && cityList && <span className="pl-12">{cityList}</span>}
       </button>
+      {open && (factList || cityList) ? (
+        <div className="flex flex-col gap-1 px-4 pb-3 pl-16">{factList}{cityList}</div>
+      ) : null}
       {open ? (
         // data-pay: whether any role here shows pay, so the rows can drop an empty pay column.
-        <div className="cg-body @container flex flex-col gap-0.5 border-t py-2" data-pay={g.jobs.some((j) => compactPay(j)) ? "yes" : "no"}>
+        <div className="cg-body @container [&_.job]:scroll-mt-(--company-header-height) [&_.job-title]:scroll-mt-(--company-header-height) flex flex-col gap-0.5 border-t py-2" data-pay={g.jobs.some((j) => compactPay(j)) ? "yes" : "no"}>
           {g.jobs.map((j) => <JobRow key={j.job_id} job={j} inGroup selected={j.job_id === selectedId} onSelect={onSelect} seen={!!seen[j.job_id]} />)}
         </div>
       ) : null}
