@@ -108,6 +108,16 @@ async function checkCompanySummary(browser, base, viewport) {
       return [rect.left, rect.top - cardTop, rect.width, rect.height];
     });
   });
+  const logo = await header.locator('.cg-logo, .cg-mono').boundingBox();
+  const name = await header.locator('.cg-name').boundingBox();
+  const details = await summary.boundingBox();
+  assert.equal(name.x, details.x, 'the name and details share a left edge');
+  assert.ok(Math.abs(name.y - logo.y) <= 2, 'the name starts at the top of the logo');
+  assert.ok(details.y >= name.y + name.height && details.y < logo.y + logo.height,
+    'the details start below the name and alongside the logo');
+  if (viewport.width >= 1000) {
+    assert.ok(details.height <= name.height + 1, 'all the example details fit on one desktop line');
+  }
   const before = await layout();
   await summary.click();
   assert.equal(await header.getAttribute('aria-expanded'), 'true', 'the company facts open the roles');
