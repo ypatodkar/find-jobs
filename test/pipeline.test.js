@@ -82,7 +82,7 @@ const job = (over) => ({
   job_id: "acme_ats_1", company: "Acme", title: "Software Engineer", city: "New York", url: "https://acme.test/jobs/1",
   roles: ["swe"], seniority: "mid", posted: "2026-10-01", remote: false, salary: "", salaryMin: null, salaryMax: null,
   locations: ["New York, NY"], sponsorship: "unknown", sponsorshipEvidence: "", sponsorshipTypes: [],
-  size: "51-200", stage: "Series A", markets: ["AI"], staffCount: 120, domain: "acme.test", homepage: "acme.test", logo: null, source: "ats",
+  size: "51-200", stage: "Series A", markets: ["AI"], staffCount: 120, domain: "acme.test", employerHomepage: "acme.test", logo: null, source: "ats",
   ...over,
 });
 const scrape = (jobs, extra = {}) => ({
@@ -114,9 +114,9 @@ test("the all-jobs download leaves out server-only fields and empty values", () 
 test("country and investor feeds publish only the homepage origin", async () => {
   const { expand } = await import("../web/src/lib/jobs.js");
   const data = scrape([
-    job({ homepage: "https://acme.test/private?token=feed-secret#fragment" }),
-    job({ title: "Designer", homepage: "https://user:feed-secret@another.test/path" }),
-    job({ title: "Manager", homepage: "ftp://elsewhere.test/private" }),
+    job({ employerHomepage: "https://acme.test/private?token=feed-secret#fragment" }),
+    job({ title: "Designer", employerHomepage: "https://user:feed-secret@another.test/path" }),
+    job({ title: "Manager", employerHomepage: "ftp://elsewhere.test/private" }),
   ]);
   const country = allJobsPayload(data);
   const investor = firmPayload(data, "a16z");
@@ -126,31 +126,21 @@ test("country and investor feeds publish only the homepage origin", async () => 
   }
 });
 
-test("rebuilding a saved feed expires portfolio evidence independently of the posting", async () => {
-  const { expand } = await import("../web/src/lib/jobs.js");
-  const data = scrape([job({ homepageValidUntil: Date.now() - 1000 })]);
-  for (const feed of [allJobsPayload(data), firmPayload(data, "a16z")]) {
-    const [row] = expand(feed);
-    assert.equal(row.title, "Software Engineer");
-    assert.equal(row.domain, undefined);
-  }
-});
-
 test("a standalone rebuild of legacy results omits unverified homepages", async () => {
   const { expand } = await import("../web/src/lib/jobs.js");
   const legacy = job();
-  delete legacy.homepage;
+  delete legacy.employerHomepage;
   const data = scrape([legacy]);
   for (const payload of [allJobsPayload(data), firmPayload(data, "a16z")]) {
     assert.equal(expand(payload)[0].domain, undefined);
-    assert.equal(JSON.stringify(payload).includes('"homepage"'), false);
+    assert.equal(JSON.stringify(payload).includes('"employerHomepage"'), false);
   }
 });
 
 test("same-name employers keep their own links through packing and browser expansion", async () => {
   const { expand } = await import("../web/src/lib/jobs.js");
   const rows = ["alpha.test", "beta.test", undefined].map((domain, i) =>
-    job({ job_id: "role_" + i, title: "Engineer " + i, domain, homepage: domain }));
+    job({ job_id: "role_" + i, title: "Engineer " + i, domain, employerHomepage: domain }));
   for (const input of [rows, [...rows].reverse(), [rows[0], rows[2]]]) {
     const payload = allJobsPayload(scrape(input));
     assert.equal(payload.companies[0].domain, undefined);
@@ -162,11 +152,11 @@ test("a name, title and city match cannot transfer a homepage even when the appl
   const board = job({ source: "board", url: "https://jobs.lever.co/first/1" });
   for (const url of [board.url, "https://jobs.lever.co/second/2", "https://other.test/jobs/1", undefined]) {
     const ats = job({ url });
-    delete ats.homepage;
+    delete ats.employerHomepage;
     for (const rows of [[board, ats], [ats, board]]) {
       const [merged] = mergeJobs(scrape(rows));
       assert.equal(merged.source, "ats");
-      assert.equal(merged.homepage, undefined);
+      assert.equal(merged.employerHomepage, undefined);
       assert.equal(allJobsPayload(scrape(rows)).companies[0].domain, undefined);
     }
   }

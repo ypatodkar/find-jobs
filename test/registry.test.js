@@ -69,31 +69,35 @@ test("a retained posting keeps its captured homepage until a successful ATS refr
 
     const failed = await refreshRegistry(state, () => {}, options({ fetchAll: async () =>
       new Map([[co.key, { ok: false, reason: "timeout" }]]) }));
-    assert.equal(failed.firms.vc.jobs[0].homepage, domain);
+    assert.equal(failed.firms.vc.jobs[0].employerHomepage, domain);
 
     const fresh = await refreshRegistry(state, () => {}, options({ fetchAll: async ([entry]) =>
       new Map([[co.key, { ok: true, jobs: [job({ domain: entry.meta.domain, url: "https://new-acme.test/jobs/1" })] }]]) }));
-    assert.equal(fresh.firms.vc.jobs[0].homepage, "https://new-acme.test");
+    assert.equal(fresh.firms.vc.jobs[0].employerHomepage, "https://new-acme.test");
   }
 });
 
-test("current website-to-board evidence applies to both ATS and discovery postings", async () => {
-  for (const fromAts of [true, false]) {
-    for (const [key, lastResolvedAt, expected] of [
-      ["ashby:acme", initial, "https://acme.test"],
-      ["ashby:other", initial, undefined],
-      ["ashby:acme", "2026-08-01", undefined],
-    ]) {
-      const state = emptyState();
-      state.portfolio = { sites: { "acme.test": { website: "acme.test", key, lastResolvedAt } } };
-      const result = await refreshRegistry(state, () => {}, options({
-        scrapeFirm: async () => ({ status: "ok", jobs: [job({ source: "board" })] }),
-        fetchAll: async () => new Map([["ashby:acme", fromAts ? { ok: true, jobs: [job()] } : { ok: false }]]),
-      }));
-      assert.equal(result.firms.vc.jobs.length, 1);
-      assert.equal(result.firms.vc.jobs[0].homepage, expected);
-    }
+test("the employer can identify its homepage in an ATS-hosted posting", () => {
+  const co = seeded().companies["ashby:acme"];
+  for (const [description, expected] of [
+    ['Visit <a href="https://acme.test/">Acme</a>.', "https://acme.test"],
+    ['Visit <a href="https://acme.test">our website</a>.', "https://acme.test"],
+    ['Visit <a href="https://acme.test/">a partner</a>.', undefined],
+    ['Visit <a href="https://other.test/">our website</a>.', undefined],
+    ["", undefined],
+  ]) {
+    recordSuccess(co, { jobs: [job({ description })] }, now);
+    assert.equal(co.lastJobs[0].employerHomepage, expected);
   }
+});
+
+test("an embedded Greenhouse fallback uses the company's explicit homepage link", async () => {
+  const row = job({ source: "board", url: "https://boards.greenhouse.io/embed/job_app?for=acme&token=1",
+    description: 'Read more on <a href="https://acme.test/">our website</a>.' });
+  const result = await refreshRegistry(emptyState(), () => {}, options({
+    scrapeFirm: async () => ({ status: "ok", jobs: [row] }), fetchAll: async () => new Map(),
+  }));
+  assert.equal(result.firms.vc.jobs[0].employerHomepage, "https://acme.test");
 });
 
 test("successful VC discovery captures the homepage for a board-only posting", async () => {
@@ -101,8 +105,8 @@ test("successful VC discovery captures the homepage for a board-only posting", a
   const state = emptyState();
   const result = await refreshRegistry(state, () => {}, options({ discoveryOnly: true,
     scrapeFirm: async () => ({ status: "ok", jobs: [row] }) }));
-  assert.equal(result.firms.vc.jobs[0].homepage, "https://acme.test");
-  assert.equal(state.boards.vc.jobs[0].capturedHomepage, "https://acme.test");
+  assert.equal(result.firms.vc.jobs[0].employerHomepage, "https://acme.test");
+  assert.equal(state.boards.vc.jobs[0].employerHomepage, "https://acme.test");
 });
 
 test("a failed first ATS fetch keeps the discovery posting without its unsupported homepage", async () => {
@@ -115,8 +119,8 @@ test("a failed first ATS fetch keeps the discovery posting without its unsupport
   const [posting] = result.firms.vc.jobs;
   assert.equal(posting.job_id, row.job_id);
   assert.equal(posting.stale, true);
-  assert.equal(posting.homepage, undefined);
-  assert.equal(state.boards.vc.jobs[0].homepage, undefined);
+  assert.equal(posting.employerHomepage, undefined);
+  assert.equal(state.boards.vc.jobs[0].employerHomepage, undefined);
 });
 
 test("ATS timeout preserves last successful jobs, descriptions and verification time", async () => {

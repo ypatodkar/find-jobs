@@ -4,7 +4,7 @@
 //      portfolio page's links out, its links to the firm's own page for each company,
 //      and the sitemap's list of those pages. Those pages are then opened for the
 //      company's website.
-//   2. Each new website's careers system (careers.js), and refresh older associations again
+//   2. Each new website's careers system (careers.js), and every unresolved one again
 //      after a month, a bounded number per run.
 //   3. A company found on a supported system (ats.js) joins the registry, credited to
 //      every firm that lists it, and is refreshed with the rest from then on.
@@ -265,9 +265,10 @@ async function discoverPortfolios(state, options = {}) {
     onEvent("progress", { phase: "portfolios", firmId: id, count: p.firms[id].companies ?? 0, error: p.firms[id].lastError });
   });
 
-  // New websites first, then the oldest checks, within the existing per-run limit.
+  // Never-checked websites first, then the longest unchecked. A known board is left to
+  // the registry's own repair, which re-validates it when it starts failing.
   const pending = Object.values(p.sites)
-    .filter((s) => due(s.lastResolvedAt, RESOLVE_INTERVAL, now))
+    .filter((s) => !s.key && due(s.lastResolvedAt, RESOLVE_INTERVAL, now))
     .sort((a, b) => (a.lastResolvedAt || "").localeCompare(b.lastResolvedAt || ""))
     .slice(0, options.resolveLimit ?? 60);
   onEvent("phase", { phase: "portfolio-careers", sites: pending.length });
