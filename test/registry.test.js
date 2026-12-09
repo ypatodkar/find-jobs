@@ -58,6 +58,24 @@ test("successful zero jobs closes listings while the company remains monitored",
   assert.equal(monitored, true);
 });
 
+test("a retained posting keeps its captured homepage until a successful ATS refresh", async () => {
+  for (const domain of ["acme.test", undefined]) {
+    const state = seeded();
+    const co = state.companies["ashby:acme"];
+    if (!domain) delete co.lastJobs[0].domain;
+    observeCompany(state, job({ domain: "new-acme.test" }), { now, firmId: "vc" });
+    assert.equal(co.meta.domain, "new-acme.test");
+
+    const failed = await refreshRegistry(state, () => {}, options({ fetchAll: async () =>
+      new Map([[co.key, { ok: false, reason: "timeout" }]]) }));
+    assert.equal(failed.firms.vc.jobs[0].domain, domain);
+
+    const fresh = await refreshRegistry(state, () => {}, options({ fetchAll: async ([entry]) =>
+      new Map([[co.key, { ok: true, jobs: [job({ domain: entry.meta.domain })] }]]) }));
+    assert.equal(fresh.firms.vc.jobs[0].domain, "new-acme.test");
+  }
+});
+
 test("ATS timeout preserves last successful jobs, descriptions and verification time", async () => {
   const state = seeded();
   const result = await refreshRegistry(state, () => {}, options({ fetchAll: async () => new Map([["ashby:acme", { ok: false, reason: "timeout", jobs: [] }]]) }));

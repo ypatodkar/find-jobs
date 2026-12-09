@@ -301,7 +301,9 @@ async function refreshRegistry(state, onEvent = () => {}, options = {}) {
     const jobs = co.lastJobs.map((j) => {
       const lastVerifiedAt = j.lastVerifiedAt || co.lastSuccessAt;
       const stale = !!(j.stale || co.lastError) || due(lastVerifiedAt, DAY, now);
-      return inCountry({ ...j, ...co.meta, company: co.company, hq, lastVerifiedAt, stale });
+      // Discovery can update the registry before the next successful board fetch.
+      // Publish the homepage captured with the posting, including when it is unknown.
+      return inCountry({ ...j, ...co.meta, domain: j.domain, company: co.company, hq, lastVerifiedAt, stale });
     });
     const firms = co.firms.filter((id) => results.firms[id]);
     if (!firms.length) results.directJobs.push(...jobs);
