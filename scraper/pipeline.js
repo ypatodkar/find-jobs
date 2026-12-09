@@ -6,6 +6,7 @@
 const { BOARDS } = require("./boards");
 const { refreshRegistry } = require("./registry-pipeline");
 const { emptyState } = require("./registry");
+const { homepageOrigin } = require("./homepage");
 const { hasIncompatiblePay } = require("./salary");
 
 async function runScrape(onEvent = () => {}, options = {}) {
@@ -67,7 +68,8 @@ function resultsPayload(data) {
 // merged registry value, so 41 companies published two different `size` values and the
 // company-size filter matched some of their roles but not others. One value per
 // company, first non-empty wins — the same rule ats.js already uses to merge them.
-const COMPANY_FIELDS = ["logo", "markets", "domain", "staffCount", "size", "stage", "hq"];
+const SHARED_COMPANY_FIELDS = ["logo", "markets", "staffCount", "size", "stage", "hq"];
+const COMPANY_FIELDS = [...SHARED_COMPANY_FIELDS, "domain"];
 
 const isEmpty = (v) => v == null || (Array.isArray(v) && v.length === 0);
 
@@ -83,15 +85,21 @@ function packCompanies(jobs) {
     let co = byName.get(job.company);
     if (!co) {
       co = { n: job.company };
+      if (job.domain) co.domain = job.domain;
       byName.set(job.company, co);
       order.push(co);
+    } else if (co.domain !== job.domain) {
+      // A name can refer to multiple employers. Only share a homepage when every
+      // row supplies the same one. Otherwise each listing keeps its own evidence.
+      delete co.domain;
     }
-    for (const f of COMPANY_FIELDS) if (isEmpty(co[f]) && !isEmpty(job[f])) co[f] = job[f];
+    for (const f of SHARED_COMPANY_FIELDS) if (isEmpty(co[f]) && !isEmpty(job[f])) co[f] = job[f];
   }
   const index = new Map(order.map((co, i) => [co.n, i]));
 
   const packed = jobs.map((job) => {
     const out = { c: index.get(job.company) };
+    if (job.domain && !order[out.c].domain) out.domain = job.domain;
     for (const k of Object.keys(job)) {
       if (k === "company" || COMPANY_FIELDS.includes(k)) continue;
       out[k] = job[k];
@@ -107,7 +115,7 @@ function packCompanies(jobs) {
 // Together they were 1.7MB of all-jobs.json.
 //
 // `country` too: each list is one country's file, so every row in it would repeat it.
-const SERVER_ONLY_FIELDS = new Set(["locations", "sponsorship", "sponsorshipEvidence", "sponsorshipTypes", "staffCount", "domain", "country"]);
+const SERVER_ONLY_FIELDS = new Set(["locations", "sponsorship", "sponsorshipEvidence", "sponsorshipTypes", "staffCount", "domain", "employerHomepage", "country"]);
 
 // Which list a row belongs to. Rows from before India was tracked carry no country and
 // were all American.
@@ -128,6 +136,9 @@ function publicJob(job, described) {
     if (k !== "city" && (v === false || v === "" || isEmpty(v))) continue;
     out[k] = v;
   }
+  // Legacy results contain registry metadata but no homepage captured with the posting.
+  const homepage = homepageOrigin(job.employerHomepage);
+  if (homepage) out.domain = homepage;
   if (described && described.has(job.job_id)) out.described = true;
   if (hasIncompatiblePay(job)) {
     delete out.salaryMin;
@@ -152,7 +163,7 @@ function mergeJobs(data) {
         if (firmId && !existing.firms.includes(firmId)) existing.firms.push(firmId);
         // Prefer a live ATS record over a VC-board one.
         if (existing.source !== "ats" && j.source === "ats") {
-          Object.assign(existing, j, { firms: existing.firms });
+          Object.assign(existing, j, { firms: existing.firms, domain: j.domain, employerHomepage: j.employerHomepage });
         }
       } else {
         merged.set(key, { ...j, firms: firmId ? [firmId] : [] });

@@ -5,6 +5,7 @@ const { dedupe, isBlockedCompany, companyCountry, inCountry, matchIndiaCity } = 
 const { resolveCareers } = require("./careers");
 const { DAY, DISCOVERY_INTERVAL, REPAIR_INTERVAL, due, ingestBoard, findCompany, atsEntry, compactBoardJobs } = require("./registry");
 const { INDIA_PORTFOLIOS, isIndianFirm } = require("./india");
+const { homepageOrigin, postingHomepage } = require("./homepage");
 const { discoverPortfolios } = require("./portfolio");
 
 const { createHash } = require("node:crypto");
@@ -12,7 +13,7 @@ const { readFileSync } = require("node:fs");
 
 // Saved rows depend on local parsing and filtering as well as the upstream feed.
 const parserHash = createHash("sha256");
-for (const file of ["./ats", "./match", "./salary", "./boards", "./id", "./sponsorship", "../shared/description", "./registry-pipeline"]) {
+for (const file of ["./ats", "./match", "./salary", "./boards", "./id", "./sponsorship", "./homepage", "../shared/description", "./registry-pipeline"]) {
   parserHash.update(readFileSync(require.resolve(file))).update("\0");
 }
 const parserVersion = parserHash.digest("hex");
@@ -96,7 +97,8 @@ function recordSuccess(co, result, now, previousJobs = co.lastJobs) {
   // A reused URL remains ambiguous on the next refresh, after the old ATS row
   // has disappeared. Keep this history only for URLs that are still listed.
   co.ambiguousPayUrls = [...ambiguous].filter((url) => currentUrls.has(url));
-  co.lastJobs = result.jobs.map((job) => {
+  co.lastJobs = result.jobs.map((posting) => {
+    const job = { ...posting, employerHomepage: postingHomepage(posting) };
     if (job.salary || job.salaryMin || job.salaryMax) return job;
     const url = payKey(job, job.url);
     const old = byId.get(payKey(job, stablePostingId(job))) ||
@@ -160,7 +162,8 @@ async function refreshRegistry(state, onEvent = () => {}, options = {}) {
     const result = observed.get(id), prior = state.boards[id];
     if (result.status === "ok" && Array.isArray(result.jobs)) {
       ingestBoard(state, id, result, now, `https://${boards[id].host}`);
-      state.boards[id] = { ...result, lastAttemptAt: now, lastDiscoveryAt: now, lastSuccessAt: now };
+      const jobs = result.jobs.map((job) => ({ ...job, employerHomepage: homepageOrigin(job.employerHomepage) || postingHomepage(job) }));
+      state.boards[id] = { ...result, jobs, lastAttemptAt: now, lastDiscoveryAt: now, lastSuccessAt: now };
       discovery.succeeded++;
     } else {
       const reason = result.reason || "Invalid discovery response";
@@ -301,7 +304,7 @@ async function refreshRegistry(state, onEvent = () => {}, options = {}) {
     const jobs = co.lastJobs.map((j) => {
       const lastVerifiedAt = j.lastVerifiedAt || co.lastSuccessAt;
       const stale = !!(j.stale || co.lastError) || due(lastVerifiedAt, DAY, now);
-      return inCountry({ ...j, ...co.meta, company: co.company, hq, lastVerifiedAt, stale });
+      return inCountry({ ...j, ...co.meta, domain: j.domain, company: co.company, hq, lastVerifiedAt, stale });
     });
     const firms = co.firms.filter((id) => results.firms[id]);
     if (!firms.length) results.directJobs.push(...jobs);

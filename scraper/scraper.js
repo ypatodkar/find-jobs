@@ -1,4 +1,5 @@
 const { BOARDS, LOCATIONS } = require("./boards");
+const { homepageOrigin } = require("./homepage");
 const { keep, placeRows, dedupe, deriveSeniority, sizeBucket, isBlockedCompany, isOwnLink } = require("./match");
 const { classifySponsorship } = require("./sponsorship");
 const { toDisplayHtml } = require("../shared/description");
@@ -658,6 +659,7 @@ async function scrapeYc() {
       stage: null,
       markets: co.tags || [],
       domain,
+      employerHomepage: homepageOrigin(co.website) || undefined,
       logo: co.small_logo_url || p.companyLogoUrl || null,
       source: "board",
       // Moved out into descriptions.json by scrape.js before results.json is written.

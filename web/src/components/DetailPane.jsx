@@ -33,7 +33,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { ROLE_LABELS, compactPay, relativeDate } from "../lib/jobs.js";
 import { descriptionTree, loadDescription } from "../lib/descriptions.js";
 import { saved, useSaved } from "../lib/saved.js";
-import { withSource } from "../lib/outbound.js";
+import { companyHomepage, withSource } from "../lib/outbound.js";
 import { AcquiredNote } from "./JobRow.jsx";
 // Loaded on its own (about 18 KB gzipped with the matching code), so the first page
 // load downloads less before the job list is fetched. JobsWorkspace warms it as soon as
@@ -232,6 +232,13 @@ const DetailPane = forwardRef(function DetailPane({ job, open, sheet, narrowColu
     );
   }
 
+  const homepage = companyHomepage(job.domain);
+  const companyName = homepage ? (
+    <a href={homepage} target="_blank" rel="noopener noreferrer" title={`Visit ${job.company}’s website`}
+      className="rounded-sm underline decoration-current/50 underline-offset-2 hover:text-foreground focus-visible:outline-2">
+      {job.company}
+    </a>
+  ) : job.company;
   const pay = compactPay(job) || job.salary || "";
   const place = [job.city, job.remote ? "Remote OK" : null].filter(Boolean).join(" · ");
   const posted = relativeDate(job.posted);
@@ -255,7 +262,7 @@ const DetailPane = forwardRef(function DetailPane({ job, open, sheet, narrowColu
           {sheet ? <BackButton onClose={onClose} compact /> : null}
           <div className="detail-bar-text min-w-0 flex-1">
             <p className="detail-bar-title truncate text-sm font-semibold leading-5">{job.title}</p>
-            <p className="detail-bar-sub truncate text-xs leading-4 text-muted-foreground">{job.company}{place ? ` · ${place}` : ""}</p>
+            <p className="detail-bar-sub truncate text-xs leading-4 text-muted-foreground">{companyName}{place ? ` · ${place}` : ""}</p>
           </div>
           <div className="detail-actions flex shrink-0 items-center gap-2">
             <SaveButton job={job} isSaved={isSaved} size="icon-sm" />
@@ -266,7 +273,7 @@ const DetailPane = forwardRef(function DetailPane({ job, open, sheet, narrowColu
 
       <div className="detail-head mb-6 pt-3 min-[1100px]:pt-6" id="detail-top">
         {sheet ? <BackButton onClose={onClose} /> : null}
-        <p className="detail-company text-sm text-muted-foreground [&_.acquired-note]:italic">{job.company}<AcquiredNote company={job.company} /></p>
+        <p className="detail-company text-sm text-muted-foreground [&_.acquired-note]:italic">{companyName}<AcquiredNote company={job.company} /></p>
         <h2 className="detail-title mt-1 text-xl leading-tight font-semibold tracking-tight text-pretty text-foreground outline-none" id="detail-title" tabIndex={-1}>{job.title}</h2>
         {meta.length ? (
           <p className="detail-meta mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
