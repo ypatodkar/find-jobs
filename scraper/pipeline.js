@@ -120,6 +120,20 @@ const SERVER_ONLY_FIELDS = new Set(["locations", "sponsorship", "sponsorshipEvid
 // were all American.
 const countryOf = (job) => job.country || "US";
 
+// Publish only the homepage origin. Board-supplied URLs can contain credentials,
+// private paths or query parameters that do not belong in the public feed.
+function publicHomepage(value) {
+  if (typeof value !== "string") return null;
+  const raw = value.trim();
+  if (!raw || /^[/?#]/.test(raw) || /[\s\\]/.test(raw)) return null;
+  try {
+    const url = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
+    return url.hostname.includes(".") && !url.username && !url.password ? url.origin : null;
+  } catch {
+    return null;
+  }
+}
+
 // What the browser gets for one job: no server-only fields, and no null, false or
 // empty values (8,000 `remote: false` and 4,800 null salary triples), since every
 // reader already treats a missing field as falsy. `city` stays even when null because
@@ -131,6 +145,11 @@ const countryOf = (job) => job.country || "US";
 function publicJob(job, described) {
   const out = {};
   for (const [k, v] of Object.entries(job)) {
+    if (k === "domain") {
+      const homepage = publicHomepage(v);
+      if (homepage) out.domain = homepage;
+      continue;
+    }
     if (SERVER_ONLY_FIELDS.has(k)) continue;
     if (k !== "city" && (v === false || v === "" || isEmpty(v))) continue;
     out[k] = v;

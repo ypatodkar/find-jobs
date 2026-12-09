@@ -108,7 +108,22 @@ test("the all-jobs download leaves out server-only fields and empty values", () 
   assert.equal(co.n, "Acme");
   assert.equal(co.size, "51-200");
   assert.equal("staffCount" in co, false);
-  assert.equal(co.domain, "acme.test");
+  assert.equal(co.domain, "https://acme.test");
+});
+
+test("country and investor feeds publish only the homepage origin", async () => {
+  const { expand } = await import("../web/src/lib/jobs.js");
+  const data = scrape([
+    job({ domain: "https://acme.test/private?token=feed-secret#fragment" }),
+    job({ title: "Designer", domain: "https://user:feed-secret@another.test/path" }),
+    job({ title: "Manager", domain: "ftp://elsewhere.test/private" }),
+  ]);
+  const country = allJobsPayload(data);
+  const investor = firmPayload(data, "a16z");
+  for (const payload of [country, investor]) {
+    assert.deepEqual(expand(payload).map(j => j.domain), ["https://acme.test", undefined, undefined]);
+    assert.doesNotMatch(JSON.stringify(payload), /feed-secret|private|fragment|another\.test|elsewhere\.test/);
+  }
 });
 
 test("a duplicate listing can share a domain from the same employer ATS board", () => {
@@ -118,7 +133,7 @@ test("a duplicate listing can share a domain from the same employer ATS board", 
   for (const rows of [[board, ats], [ats, board]]) {
     const out = allJobsPayload(scrape(rows));
     assert.equal(out.jobs.length, 1);
-    assert.equal(out.companies[out.jobs[0].c].domain, "acme.test");
+    assert.equal(out.companies[out.jobs[0].c].domain, "https://acme.test");
   }
 });
 
@@ -129,7 +144,7 @@ test("same-name employers keep their own links through packing and browser expan
   for (const input of [rows, [...rows].reverse(), [rows[0], rows[2]]]) {
     const payload = allJobsPayload(scrape(input));
     assert.equal(payload.companies[0].domain, undefined);
-    assert.deepEqual(expand(payload).map(j => [j.job_id, j.domain]), input.map(j => [j.job_id, j.domain]));
+    assert.deepEqual(expand(payload).map(j => [j.job_id, j.domain]), input.map(j => [j.job_id, j.domain && "https://" + j.domain]));
   }
 });
 
