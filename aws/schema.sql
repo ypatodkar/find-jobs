@@ -278,3 +278,32 @@ ALTER TABLE company_suggestions
     company_name IS NOT NULL OR submitted_url IS NOT NULL OR NULLIF(btrim(notes), '') IS NOT NULL
   );
 CREATE INDEX IF NOT EXISTS idx_company_suggestions_created ON company_suggestions (created_at DESC);
+
+-- Private company intelligence. Monetary amounts in the call ledger are micro-USD.
+CREATE TABLE IF NOT EXISTS intelligence_settings (
+  singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+  budgets jsonb NOT NULL
+);
+INSERT INTO intelligence_settings (budgets) VALUES ('{"exa":10,"openai":5,"jev":5,"run":0.10}')
+  ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS intelligence_runs (
+  id uuid PRIMARY KEY, company_id text NOT NULL, company jsonb NOT NULL,
+  mode text NOT NULL, criteria jsonb NOT NULL, cap bigint NOT NULL,
+  state jsonb NOT NULL, status text NOT NULL DEFAULT 'ready', version integer NOT NULL DEFAULT 0,
+  error text, started_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS intelligence_company_runs ON intelligence_runs(company_id, started_at DESC);
+CREATE TABLE IF NOT EXISTS intelligence_calls (
+  run_id uuid NOT NULL REFERENCES intelligence_runs(id), step integer NOT NULL,
+  provider text NOT NULL, phase text NOT NULL, arm text NOT NULL, query text,
+  cache_key text, cached boolean NOT NULL DEFAULT false, cost bigint NOT NULL,
+  estimated boolean NOT NULL DEFAULT true, usage jsonb, retrieval jsonb,
+  started_at timestamptz NOT NULL DEFAULT now(), finished_at timestamptz, error text,
+  PRIMARY KEY (run_id,step)
+);
+CREATE INDEX IF NOT EXISTS intelligence_search_cache ON intelligence_calls(cache_key, started_at DESC) WHERE retrieval IS NOT NULL AND NOT cached;
+CREATE INDEX IF NOT EXISTS intelligence_monthly_usage ON intelligence_calls(provider, started_at);
+CREATE TABLE IF NOT EXISTS intelligence_people (
+  id uuid PRIMARY KEY, company_id text NOT NULL, profile jsonb NOT NULL
+);
+CREATE INDEX IF NOT EXISTS intelligence_company_people ON intelligence_people(company_id);

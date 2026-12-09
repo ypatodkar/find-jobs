@@ -1,3 +1,4 @@
+import EnrichLink from "./EnrichLink.jsx";
 // One role in the list: its title, company and pay, where it is, and how long ago it was
 // posted. In the All jobs tab each row is a small card. Inside a company card (the
 // Companies tab) a role is one line, title on the left and its facts on the right, under
@@ -25,7 +26,7 @@ export function AcquiredNote({ company }) {
  * `opened`: how many roles at this company this browser has opened (the note under
  * the company). `seen`: this role itself has been opened before.
  */
-export default function JobRow({ job, selected, onSelect, inGroup = false, opened = 0, seen = false }) {
+export default function JobRow({ isAdmin, job, selected, onSelect, inGroup = false, opened = 0, seen = false }) {
   const pay = compactPay(job);
   const when = job.posted ? relativeDate(job.posted) : "";
   const hasPlace = !!(job.unlisted || job.city || job.remote);
@@ -70,6 +71,7 @@ export default function JobRow({ job, selected, onSelect, inGroup = false, opene
         {(
           <p className="job-sub flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
             <span className="job-company min-w-0 text-sm wrap-anywhere text-muted-foreground">{job.company}<AcquiredNote company={job.company} /></span>
+            {isAdmin && <EnrichLink company={job.company} domain={job.domain} />}
             {pay ? (
               <Badge variant="secondary" className="job-salary tabular max-w-full cursor-help" title={job.salary || undefined}>
                 <span className="truncate">{pay}</span>

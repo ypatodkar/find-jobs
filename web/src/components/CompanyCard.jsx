@@ -1,3 +1,4 @@
+import EnrichLink from "./EnrichLink.jsx";
 // One company in the Companies tab, as a card: its logo (or its initials), name, facts,
 // role count and where it is hiring. The whole header is one button that opens the
 // card to list its roles as rows (JobRow, inGroup).
@@ -31,7 +32,7 @@ function DotList({ items }) {
   ));
 }
 
-export default function CompanyCard({ group: g, open, onToggle, selectedId, onSelect, opened, seen }) {
+export default function CompanyCard({ isAdmin, group: g, open, onToggle, selectedId, onSelect, opened, seen }) {
   const m = monogram(g.company);
   const [logoFailed, setLogoFailed] = useState(false);
   const n = g.jobs.length;
@@ -62,7 +63,7 @@ export default function CompanyCard({ group: g, open, onToggle, selectedId, onSe
     const observer = new ResizeObserver(measure);
     observer.observe(header);
     return () => observer.disconnect();
-  }, [open]);
+  }, [open, isAdmin]);
 
   const toggle = () => {
     const header = headerRef.current;
@@ -93,12 +94,14 @@ export default function CompanyCard({ group: g, open, onToggle, selectedId, onSe
     </span>
   ) : null;
 
+  const Header = isAdmin ? "div" : Fragment;
   return (
     <section className={cn("cgroup overflow-clip rounded-xl border bg-card text-card-foreground", open && "is-open")}>
+      <Header {...(isAdmin ? {ref:headerRef, className:cn("flex items-center gap-1 bg-card pr-3",open && "sticky top-[calc(var(--header-height)+var(--toolbar-height,0px))] z-10 shadow-sm")} : {})}>
       <button
-        ref={headerRef}
+        ref={isAdmin ? undefined : headerRef}
         className={cn("cg-head group/head flex w-full cursor-pointer flex-col gap-1.5 px-4 py-3 text-left transition-colors outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring focus-visible:ring-inset motion-reduce:transition-none",
-          open && "sticky top-[calc(var(--header-height)+var(--toolbar-height,0px))] z-10 bg-card shadow-sm")}
+          open && !isAdmin && "sticky top-[calc(var(--header-height)+var(--toolbar-height,0px))] z-10 bg-card shadow-sm")}
         type="button" data-company={g.company} aria-expanded={open} onClick={toggle}
       >
         <span className="cg-top flex w-full items-center gap-3">
@@ -124,6 +127,8 @@ export default function CompanyCard({ group: g, open, onToggle, selectedId, onSe
             bold label: the cities are a fact like the ones above, not a heading. */}
         {!open && cityList && <span className="pl-12">{cityList}</span>}
       </button>
+      {isAdmin && <EnrichLink company={g.company} domain={g.jobs[0]?.domain} />}
+      </Header>
       {open && (factList || cityList) ? (
         <div className="flex flex-col gap-1 px-4 pb-3 pl-16">{factList}{cityList}</div>
       ) : null}

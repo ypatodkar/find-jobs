@@ -16,6 +16,8 @@ function fixture(assess, limit = 8, saveMatch = async () => ({ score: 50 }), get
       take: async (id, at) => { charges.push([id, at]); return {}; },
       refund: async (id, at) => { refunds.push([id, at]); },
     }) },
+    "./intelligence/domain.cjs": require("../aws/lambda/intelligence/domain.cjs"),
+    "./intelligence/api.cjs": require("../aws/lambda/intelligence/api.cjs"),
     "node:util": require("node:util"),
     "./google-id.cjs": {}, "./file-store.cjs": {},
     "../../shared/description": { toPlainText: html => html },

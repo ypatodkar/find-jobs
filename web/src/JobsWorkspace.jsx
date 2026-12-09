@@ -22,6 +22,7 @@ import Filters from "./components/Filters.jsx";
 import JobRow from "./components/JobRow.jsx";
 import CompanyCard from "./components/CompanyCard.jsx";
 import Pagination from "./components/Pagination.jsx";
+import { useAuth } from "./lib/auth.js";
 import DetailPane, { preloadResumeMatch } from "./components/DetailPane.jsx";
 import SelectMenu from "./components/SelectMenu.jsx";
 import { ResumeSignInDialog } from "./components/Account.jsx";
@@ -130,6 +131,7 @@ function PaneSkeleton() {
  * note, the featured company, the companies you have opened).
  */
 export default function JobsWorkspace({ jobs, showFirms = false, contextLabel = null, country = "US", intro = null }) {
+  const isAdmin = useAuth().account?.isAdmin === true;
   const [selectedId, setSelectedId] = useState(null);
   const [sheetOpen, setSheetOpen] = useState(false); // the description over the list, under 1100px
   const [expanded, setExpanded] = useState(() => new Set());
@@ -539,11 +541,11 @@ export default function JobsWorkspace({ jobs, showFirms = false, contextLabel = 
               <div ref={listRef} id="job-list" className={cn("job-list flex flex-col", view === "grouped" ? "gap-3" : "gap-2")}>
                 {view === "flat"
                   ? (visibleJobs.length
-                    ? visibleJobs.map((j) => <JobRow key={j.job_id} job={j} selected={j.job_id === selectedId} onSelect={selectJob} opened={openedByCompany.get(j.company) || 0} seen={!!seenMap[j.job_id]} />)
+                    ? visibleJobs.map((j) => <JobRow isAdmin={isAdmin} key={j.job_id} job={j} selected={j.job_id === selectedId} onSelect={selectJob} opened={openedByCompany.get(j.company) || 0} seen={!!seenMap[j.job_id]} />)
                     : noResults)
                   : (visibleGroups.length
                     ? visibleGroups.map((g) => (
-                      <CompanyCard key={g.company} group={g} open={expanded.has(g.company)} onToggle={toggleCompany}
+                      <CompanyCard isAdmin={isAdmin} key={g.company} group={g} open={expanded.has(g.company)} onToggle={toggleCompany}
                         selectedId={selectedId} onSelect={selectJob} opened={openedByCompany.get(g.company) || 0} seen={seenMap} />
                     ))
                     : noResults)}
@@ -570,7 +572,7 @@ export default function JobsWorkspace({ jobs, showFirms = false, contextLabel = 
               !jobs && "[&>#job-detail]:hidden",
             ])}>
             {wide && !jobs ? <PaneSkeleton /> : null}
-            <DetailPane ref={paneRef} job={selected} open={open} sheet={narrow && open} narrowColumn={narrowColumn} onClose={() => closeDetail()} />
+            <DetailPane isAdmin={isAdmin} ref={paneRef} job={selected} open={open} sheet={narrow && open} narrowColumn={narrowColumn} onClose={() => closeDetail()} />
           </div>
         </div>
       </div>

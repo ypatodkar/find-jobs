@@ -23,7 +23,7 @@ const ROOT = path.join(__dirname, "..");
 
 // The matching settings, read from .env when it exists. Only these: .env also carries
 // a PORT for other tooling, and loading the whole file would move this server.
-const MATCH_ENV = ["GOOGLE_CLIENT_ID", "TYPESAFE_API_KEY", "MATCH_HOURLY_BUDGET", "MATCH_DAILY_LIMIT", "MATCH_FEEDBACK_BONUS", "MATCH_FEEDBACK_UNLOCKS", "PGHOST", "PGPORT", "PGUSER", "PGPASSWORD", "PGDATABASE", "PGSSL"];
+const MATCH_ENV = ["ADMIN_GOOGLE_EMAIL", "OPENAI_API_KEY", "EXA_API_KEY", "INTELLIGENCE_REGISTRY_BUCKET", "GOOGLE_CLIENT_ID", "TYPESAFE_API_KEY", "MATCH_HOURLY_BUDGET", "MATCH_DAILY_LIMIT", "MATCH_FEEDBACK_BONUS", "MATCH_FEEDBACK_UNLOCKS", "PGHOST", "PGPORT", "PGUSER", "PGPASSWORD", "PGDATABASE", "PGSSL"];
 try {
   for (const line of fs.readFileSync(path.join(ROOT, ".env"), "utf8").split(/\r?\n/)) {
     const m = /^\s*([A-Z_]+)\s*=\s*(.*?)\s*$/.exec(line);
@@ -179,7 +179,7 @@ const server = http.createServer(async (req, res) => {
     return shard ? sendJson(res, 200, shard) : sendJson(res, 404, { error: "No descriptions in that shard" });
   }
 
-  if (/^\/api\/(auth|sync|resumes|match|company-suggestions)(\/|$)/.test(route)) {
+  if (/^\/api\/(admin|auth|sync|resumes|match|company-suggestions)(\/|$)/.test(route)) {
     try {
       const [status, body, headers] = await handleAccountApi(req, route, new URL(req.url, "http://localhost").searchParams);
       const s = JSON.stringify(body);

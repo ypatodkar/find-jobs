@@ -35,6 +35,7 @@ export default defineConfig({
         in: page("in.html"),
         firm: page("firm.html"),
         firms: page("firms.html"),
+        intelligence: page("intelligence.html"),
         about: page("about.html"),
         404: page("404.html"),
       },

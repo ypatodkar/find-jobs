@@ -1,3 +1,4 @@
+import EnrichLink from "./EnrichLink.jsx";
 // The selected role: its header, then its description.
 //
 // From 1100px the pane is a card docked beside the list, just under the header and the
@@ -174,7 +175,7 @@ function SourceBadge({ job }) {
   );
 }
 
-const DetailPane = forwardRef(function DetailPane({ job, open, sheet, narrowColumn, onClose }, ref) {
+const DetailPane = forwardRef(function DetailPane({ isAdmin, job, open, sheet, narrowColumn, onClose }, ref) {
   const own = useRef(null);
   const pane = ref || own;
   const [barShown, setBarShown] = useState(false);
@@ -262,7 +263,7 @@ const DetailPane = forwardRef(function DetailPane({ job, open, sheet, narrowColu
           {sheet ? <BackButton onClose={onClose} compact /> : null}
           <div className="detail-bar-text min-w-0 flex-1">
             <p className="detail-bar-title truncate text-sm font-semibold leading-5">{job.title}</p>
-            <p className="detail-bar-sub truncate text-xs leading-4 text-muted-foreground">{companyName}{place ? ` · ${place}` : ""}</p>
+            <p className="detail-bar-sub truncate text-xs leading-4 text-muted-foreground">{companyName} {isAdmin && <EnrichLink company={job.company} domain={job.domain} />}{place ? ` · ${place}` : ""}</p>
           </div>
           <div className="detail-actions flex shrink-0 items-center gap-2">
             <SaveButton job={job} isSaved={isSaved} size="icon-sm" />
@@ -273,7 +274,7 @@ const DetailPane = forwardRef(function DetailPane({ job, open, sheet, narrowColu
 
       <div className="detail-head mb-6 pt-3 min-[1100px]:pt-6" id="detail-top">
         {sheet ? <BackButton onClose={onClose} /> : null}
-        <p className="detail-company text-sm text-muted-foreground [&_.acquired-note]:italic">{companyName}<AcquiredNote company={job.company} /></p>
+        <p className="detail-company text-sm text-muted-foreground [&_.acquired-note]:italic">{companyName}<AcquiredNote company={job.company} /> {isAdmin && <EnrichLink company={job.company} domain={job.domain} />}</p>
         <h2 className="detail-title mt-1 text-xl leading-tight font-semibold tracking-tight text-pretty text-foreground outline-none" id="detail-title" tabIndex={-1}>{job.title}</h2>
         {meta.length ? (
           <p className="detail-meta mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">

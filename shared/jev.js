@@ -340,7 +340,7 @@ async function post(body, options = {}) {
         throw fail(502, timedOut ? "The matching service did not respond in time. Please try again." : "The server could not reach the matching service. Please try again.");
       }
       emit("jev_attempt_completed", { attempt: attempts, httpStatus: response.status, durationMs: Date.now() - attemptStarted });
-      if (![429, 529].includes(response.status) || attempt === 1) break;
+      if (![429, 529].includes(response.status) || attempt === 1 || options.retry === false) break;
       const delay = Math.min(2000, Math.max(500, Number(response.headers.get("retry-after")) * 1000 || 500));
       emit("jev_retry", { attempt: attempts, httpStatus: response.status, delayMs: delay });
       if (response.body) await response.body.cancel();

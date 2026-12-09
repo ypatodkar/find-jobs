@@ -39,6 +39,7 @@ async function main() {
     // Applying the additive migration twice must be safe on an existing install.
     const migration = fs.readFileSync(path.join(root, 'aws/migrations/001-analysis-feedback.sql'), 'utf8');
     await pool.query(migration); await pool.query(migration);
+    await require('./intelligence-fixtures.cjs')(pool);
     const now = Date.now(), resume = 'r_abcdefghijklmnop';
     for (const account of ['owner', 'other']) {
       await pool.query('INSERT INTO accounts (id, google_sub, email, created_at, last_login_at) VALUES ($1,$1,$2,$3,$3)', [account, `${account}@example.invalid`, now]);
@@ -58,7 +59,7 @@ async function main() {
     assert.equal((await store.getMatch('owner', resume, 'fixture_job')).score, 76);
 
     const appPort = await freePort();
-    app = spawn(process.execPath, ['scripts/dev-server.js'], { cwd: root, env: { ...env, PORT: String(appPort), HOST: '127.0.0.1', GOOGLE_CLIENT_ID: 'test-client' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    app = spawn(process.execPath, ['scripts/dev-server.js'], { cwd: root, env: { ...env, PORT: String(appPort), HOST: '127.0.0.1', GOOGLE_CLIENT_ID: 'test-client', ADMIN_GOOGLE_EMAIL: 'owner@example.invalid' }, stdio: ['ignore', 'pipe', 'pipe'] });
     let output = '';
     app.stdout.on('data', chunk => { output += chunk; });
     app.stderr.on('data', chunk => { output += chunk; });
@@ -71,6 +72,15 @@ async function main() {
     }
     const suggestion = { id: crypto.randomUUID(), visitor_id: crypto.randomUUID(), submitted_url: 'example.com/jobs?team=eng',
       notes: 'Especially the UK roles.', page: '/firm.html', firm: 'Fixture', list_country: 'IN', list_view: 'grouped', locale: 'en-GB', timezone: 'Europe/London' };
+    const adminPath='/api/admin/intelligence/companies?name=8VC';
+    const session=id=>({headers:{cookie:'fj_session='+id+'-feedback-test-session-token'}});
+    assert.equal((await fetch(base+adminPath)).status,401);
+    assert.equal((await fetch(base+adminPath,session('other'))).status,403);
+    const adminResponse=await fetch(base+adminPath,session('owner'));
+    assert.equal(adminResponse.status,200);
+    assert.match(adminResponse.headers.get('cache-control'),/no-store/);
+    assert.equal((await adminResponse.json()).companies[0].id,'ashby:8vc');
+    assert.equal((await (await fetch(base+'/api/auth/me',session('owner'))).json()).account.isAdmin,true);
     const sendSuggestion = (fields, headers = {}) => fetch(base + '/api/company-suggestions', {
       method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(fields),
     });
