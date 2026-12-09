@@ -5,7 +5,7 @@
 
 const { BOARDS } = require("./boards");
 const { refreshRegistry } = require("./registry-pipeline");
-const { emptyState, boardKey } = require("./registry");
+const { emptyState } = require("./registry");
 const { hasIncompatiblePay } = require("./salary");
 
 async function runScrape(onEvent = () => {}, options = {}) {
@@ -114,7 +114,7 @@ function packCompanies(jobs) {
 // Together they were 1.7MB of all-jobs.json.
 //
 // `country` too: each list is one country's file, so every row in it would repeat it.
-const SERVER_ONLY_FIELDS = new Set(["locations", "sponsorship", "sponsorshipEvidence", "sponsorshipTypes", "staffCount", "country"]);
+const SERVER_ONLY_FIELDS = new Set(["locations", "sponsorship", "sponsorshipEvidence", "sponsorshipTypes", "staffCount", "domain", "homepage", "country"]);
 
 // Which list a row belongs to. Rows from before India was tracked carry no country and
 // were all American.
@@ -145,15 +145,13 @@ function publicHomepage(value) {
 function publicJob(job, described) {
   const out = {};
   for (const [k, v] of Object.entries(job)) {
-    if (k === "domain") {
-      const homepage = publicHomepage(v);
-      if (homepage) out.domain = homepage;
-      continue;
-    }
     if (SERVER_ONLY_FIELDS.has(k)) continue;
     if (k !== "city" && (v === false || v === "" || isEmpty(v))) continue;
     out[k] = v;
   }
+  // Legacy results contain registry metadata but no homepage captured with the posting.
+  const homepage = publicHomepage(job.homepage);
+  if (homepage) out.domain = homepage;
   if (described && described.has(job.job_id)) out.described = true;
   if (hasIncompatiblePay(job)) {
     delete out.salaryMin;
@@ -177,15 +175,9 @@ function mergeJobs(data) {
       if (existing) {
         if (firmId && !existing.firms.includes(firmId)) existing.firms.push(firmId);
         // Prefer a live ATS record over a VC-board one.
-        const preferred = existing.source !== "ats" && j.source === "ats" ? j : existing;
-        const other = preferred === j ? existing : j;
-        let domain = preferred.domain;
-        if (!domain && other.domain) {
-          const board = boardKey(preferred);
-          if (board && board === boardKey(other)) domain = other.domain;
+        if (existing.source !== "ats" && j.source === "ats") {
+          Object.assign(existing, j, { firms: existing.firms, domain: j.domain, homepage: j.homepage });
         }
-        if (preferred === j) Object.assign(existing, j, { firms: existing.firms, url: j.url });
-        existing.domain = domain;
       } else {
         merged.set(key, { ...j, firms: firmId ? [firmId] : [] });
       }

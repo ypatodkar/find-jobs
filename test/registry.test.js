@@ -62,18 +62,26 @@ test("a retained posting keeps its captured homepage until a successful ATS refr
   for (const domain of ["acme.test", undefined]) {
     const state = seeded();
     const co = state.companies["ashby:acme"];
-    if (!domain) delete co.lastJobs[0].domain;
+    // A successful observation captures the link. Older snapshots only have domain.
+    if (domain) recordSuccess(co, { jobs: [job()] }, initial);
     observeCompany(state, job({ domain: "new-acme.test" }), { now, firmId: "vc" });
     assert.equal(co.meta.domain, "new-acme.test");
 
     const failed = await refreshRegistry(state, () => {}, options({ fetchAll: async () =>
       new Map([[co.key, { ok: false, reason: "timeout" }]]) }));
-    assert.equal(failed.firms.vc.jobs[0].domain, domain);
+    assert.equal(failed.firms.vc.jobs[0].homepage, domain);
 
     const fresh = await refreshRegistry(state, () => {}, options({ fetchAll: async ([entry]) =>
       new Map([[co.key, { ok: true, jobs: [job({ domain: entry.meta.domain })] }]]) }));
-    assert.equal(fresh.firms.vc.jobs[0].domain, "new-acme.test");
+    assert.equal(fresh.firms.vc.jobs[0].homepage, "new-acme.test");
   }
+});
+
+test("successful VC discovery captures the homepage for a board-only posting", async () => {
+  const row = job({ source: "board", url: "https://acme.test/jobs/1" });
+  const result = await refreshRegistry(emptyState(), () => {}, options({ discoveryOnly: true,
+    scrapeFirm: async () => ({ status: "ok", jobs: [row] }) }));
+  assert.equal(result.firms.vc.jobs[0].homepage, row.domain);
 });
 
 test("ATS timeout preserves last successful jobs, descriptions and verification time", async () => {

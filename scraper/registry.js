@@ -135,8 +135,8 @@ function compactBoardJobs(state) {
       if (!byKey.has(boardKey(job))) return job;
       // The authoritative full posting is already saved once on the company. VC
       // copies only need identity and compensation for future merges.
-      const { company, title, city, country, url, job_id, domain, salaryMin, salaryMax, salary } = job;
-      return { company, title, city, country, url, job_id, domain, salaryMin, salaryMax, salary };
+      const { company, title, city, country, url, job_id, domain, homepage, salaryMin, salaryMax, salary } = job;
+      return { company, title, city, country, url, job_id, domain, homepage, salaryMin, salaryMax, salary };
     });
   }
 }

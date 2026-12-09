@@ -96,7 +96,8 @@ function recordSuccess(co, result, now, previousJobs = co.lastJobs) {
   // A reused URL remains ambiguous on the next refresh, after the old ATS row
   // has disappeared. Keep this history only for URLs that are still listed.
   co.ambiguousPayUrls = [...ambiguous].filter((url) => currentUrls.has(url));
-  co.lastJobs = result.jobs.map((job) => {
+  co.lastJobs = result.jobs.map((posting) => {
+    const job = { ...posting, homepage: posting.domain || undefined };
     if (job.salary || job.salaryMin || job.salaryMax) return job;
     const url = payKey(job, job.url);
     const old = byId.get(payKey(job, stablePostingId(job))) ||
@@ -160,7 +161,8 @@ async function refreshRegistry(state, onEvent = () => {}, options = {}) {
     const result = observed.get(id), prior = state.boards[id];
     if (result.status === "ok" && Array.isArray(result.jobs)) {
       ingestBoard(state, id, result, now, `https://${boards[id].host}`);
-      state.boards[id] = { ...result, lastAttemptAt: now, lastDiscoveryAt: now, lastSuccessAt: now };
+      const jobs = result.jobs.map((job) => ({ ...job, homepage: job.domain || undefined }));
+      state.boards[id] = { ...result, jobs, lastAttemptAt: now, lastDiscoveryAt: now, lastSuccessAt: now };
       discovery.succeeded++;
     } else {
       const reason = result.reason || "Invalid discovery response";
