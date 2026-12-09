@@ -131,7 +131,8 @@ function PaneSkeleton() {
  * note, the featured company, the companies you have opened).
  */
 export default function JobsWorkspace({ jobs, showFirms = false, contextLabel = null, country = "US", intro = null }) {
-  const isAdmin = useAuth().account?.isAdmin === true;
+  const { account, localDiscovery } = useAuth();
+  const isAdmin = account?.isAdmin === true || localDiscovery === true;
   const [selectedId, setSelectedId] = useState(null);
   const [sheetOpen, setSheetOpen] = useState(false); // the description over the list, under 1100px
   const [expanded, setExpanded] = useState(() => new Set());

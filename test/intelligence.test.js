@@ -122,3 +122,21 @@ test("provider content cannot turn model phrasing into an individual lookup", ()
   });
   assert.doesNotMatch(query, /Mira|home address/);
 });
+
+test("local discovery is limited to a direct same-origin request on the loopback test server", () => {
+  const { localDiscoveryAccess } = require("../scripts/local-discovery");
+  const allow = localDiscoveryAccess({}, "127.0.0.1", 4174);
+  const headers = {host: "localhost:4174", "sec-fetch-site": "same-origin"};
+  const request = (extra = {}, remoteAddress = "127.0.0.1") => ({headers: {...headers, ...extra}, socket: {remoteAddress}});
+  assert.equal(allow(request()), true);
+  assert.equal(allow(request({origin: "http://localhost:4174"})), true);
+  assert.equal(allow(request({host: "localhost:5173"})), false);
+  assert.equal(allow(request({origin: "https://example.com"})), false);
+  assert.equal(allow(request({"sec-fetch-site": "cross-site"})), false);
+  assert.equal(allow(request({"x-forwarded-host": "localhost:4174"})), false);
+  assert.equal(allow(request({}, "192.0.2.1")), false);
+  for (const env of [{NODE_ENV: "production"}, {AWS_LAMBDA_FUNCTION_NAME: "api"}, {PGHOST: "remote.example"}]) {
+    assert.throws(() => localDiscoveryAccess(env, "127.0.0.1", 4174));
+  }
+  assert.throws(() => localDiscoveryAccess({}, "0.0.0.0", 4174));
+});

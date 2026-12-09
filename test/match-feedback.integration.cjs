@@ -156,7 +156,9 @@ async function main() {
       cookies: cookie ? [cookie] : [], body: payload === undefined ? undefined : JSON.stringify(payload),
     }, context);
     try {
-      assert.equal(JSON.parse((await invoke('/api/auth/config')).body).clientId, 'test-client');
+      assert.deepEqual(JSON.parse((await invoke('/api/auth/config')).body), { clientId: 'test-client' });
+      assert.equal((await invoke('/api/admin/intelligence/companies', 'GET', undefined, null)).statusCode, 401);
+      assert.equal((await invoke('/api/admin/intelligence/companies', 'GET', undefined, 'fj_session=other-feedback-test-session-token')).statusCode, 403);
       assert.equal((await invoke('/api/resumes', 'GET', undefined, null)).statusCode, 401);
       assert.equal((await invoke('/api/resumes', 'GET', undefined, 'fj_session=%broken')).statusCode, 401);
       const list = JSON.parse((await invoke('/api/resumes')).body).resumes;

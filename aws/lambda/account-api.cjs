@@ -10,7 +10,7 @@ const { adminAccount } = require("./intelligence/domain.cjs");
 const { createIntelligenceApi } = require("./intelligence/api.cjs");
 const jev = require('../../shared/jev');
 
-function createAccountApi({ getDescription, env = process.env }) {
+function createAccountApi({ getDescription, env = process.env, localDiscoveryAccess }) {
   const jobDescription = getDescription;
   const MAX_BODY = 256 * 1024;
   // A resume upload carries its original file, base64, up to 4 MB (file-store.cjs);
@@ -204,15 +204,20 @@ function createAccountApi({ getDescription, env = process.env }) {
     const m = req.method;
 
     if (route.startsWith("/api/admin/intelligence/")) {
-      const account = adminAccount(await accountStore().fromSession(sessionToken(req)), env);
-      if (!account) throw httpError(401, "Sign in with Google to open company intelligence.");
-      if (!account.isAdmin) throw httpError(403, "Administrator access is required.");
+      if (!localDiscoveryAccess?.(req)) {
+        const account = adminAccount(await accountStore().fromSession(sessionToken(req)), env);
+        if (!account) throw httpError(401, "Sign in with Google to open company intelligence.");
+        if (!account.isAdmin) throw httpError(403, "Administrator access is required.");
+      }
       if (m !== "GET" && req.headers["sec-fetch-site"] === "cross-site") throw httpError(403, "Cross-site requests are disabled.");
       const body = m === "GET" ? null : await readBody(req, 16 * 1024);
       if (m !== "GET" && (!body || typeof body !== "object" || Array.isArray(body))) throw httpError(400, "Invalid request.");
       return [200, await intelligence(m, route.slice("/api/admin/intelligence".length), query, body), {"cache-control":"private, no-store"}];
     }
-    if (route === "/api/auth/config" && m === "GET") return [200, { clientId: env.GOOGLE_CLIENT_ID || null }];
+    if (route === "/api/auth/config" && m === "GET") {
+      if (localDiscoveryAccess?.(req)) return [200, { clientId: null, localDiscovery: true }];
+      return [200, { clientId: env.GOOGLE_CLIENT_ID || null }];
+    }
     if (route === "/api/auth/me" && m === "GET") return [200, { account: adminAccount(await accountStore().fromSession(sessionToken(req)), env) }];
     if (route === "/api/auth/google" && m === "POST") {
       const b = await readBody(req);

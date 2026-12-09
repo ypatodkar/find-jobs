@@ -31,7 +31,10 @@ try {
   }
 } catch { /* no .env: matching answers 503 and everything else works */ }
 
-const PORT = process.env.PORT || 4173;
+const localDiscovery = process.argv.includes("--local-discovery");
+const PORT = process.env.PORT || (localDiscovery ? 4174 : 4173);
+const HOST = process.env.HOST || "127.0.0.1";
+const localDiscoveryAccess = localDiscovery ? require("./local-discovery").localDiscoveryAccess(process.env, HOST, PORT) : undefined;
 const RESULTS_FILE = path.join(ROOT, "data", "results.json");
 const DESCRIPTIONS_FILE = path.join(ROOT, "data", "descriptions.json");
 const SITE = path.join(ROOT, "web", "dist");
@@ -153,9 +156,10 @@ async function jobDescription(jobId) {
 }
 
 const { createAccountApi } = require('../aws/lambda/account-api.cjs');
-const { handle: handleAccountApi } = createAccountApi({ getDescription: jobDescription });
+const { handle: handleAccountApi } = createAccountApi({ getDescription: jobDescription, localDiscoveryAccess });
 
 const server = http.createServer(async (req, res) => {
+  if (localDiscovery) res.setHeader("X-Frame-Options", "DENY");
   const { pathname } = new URL(req.url, "http://localhost");
   const route = trimJson(pathname);
 
@@ -207,7 +211,6 @@ const server = http.createServer(async (req, res) => {
 // This machine only. Bound to every interface, anyone on the same network could use
 // the paid matching endpoint and the database behind it. HOST=0.0.0.0 opts back in,
 // e.g. to test from a phone on the same Wi-Fi.
-const HOST = process.env.HOST || "127.0.0.1";
 server.listen(PORT, HOST, () => {
   console.log(`Find Jobs API and data at http://localhost:${PORT}`);
   console.log(`Scrapeable boards: ${Object.values(BOARDS).filter((b) => b.platform).length}`);

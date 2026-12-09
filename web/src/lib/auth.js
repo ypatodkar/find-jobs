@@ -188,9 +188,11 @@ function start() {
   return started;
 }
 async function load() {
-  let account = null;
+  let account = null, localDiscovery = false;
   try {
-    clientId = (await call("/auth/config")).clientId;
+    const config = await call("/auth/config");
+    clientId = config.clientId;
+    localDiscovery = config.localDiscovery === true;
     account = (await call("/auth/me")).account;
   } catch {
     // A static host has no /api/auth: sign-in is simply not offered.
@@ -205,7 +207,7 @@ async function load() {
       if (sync.saved === null && savedItems().length) call("/sync/saved", json("PUT", { items: savedItems() })).catch(() => {});
     } catch { /* history sync is a convenience; the page works without it */ }
   }
-  set({ ready: true, enabled: !!clientId });
+  set({ ready: true, enabled: !!clientId, localDiscovery });
   signedIn(account);
   return account;
 }

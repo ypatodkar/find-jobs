@@ -253,6 +253,8 @@ Google sign-in, a resume upload and removal, and one analysis with a test resume
 
 ### Private company intelligence
 
+For local testing without Google, build the frontend with `npm run build --prefix web`, start `node scripts/dev-server.js --local-discovery`, and open `http://localhost:4174` directly. This opt-in server enables only company discovery on loopback with local PostgreSQL. Starting a discovery uses the configured provider keys and budgets. The deployed API requires the verified admin session.
+
 The verified Google account matching the server variable `ADMIN_GOOGLE_EMAIL` sees **Enrich People** beside company names. Opening a company reads its saved profiles and run history from PostgreSQL. Discovery starts when the administrator selects roles and presses **Enrich People**. If the tab closes, reopen the company and use **Resume**.
 
 Use the existing authenticated API release and schema migration described above. Configure `OPENAI_API_KEY`, `EXA_API_KEY` and the existing `TYPESAFE_API_KEY` on the API server. Local development reads these values from the ignored repository-root `.env`. Keep provider credentials out of frontend build variables.

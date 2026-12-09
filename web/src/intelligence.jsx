@@ -325,13 +325,14 @@ function Directory() {
   );
 }
 function Intelligence() {
-  const { account, ready } = useAuth();
+  const { account, ready, localDiscovery } = useAuth();
   return (
     <>
       <SiteHeader counter={false} />
       <div className="mx-auto grid w-full max-w-5xl gap-5 px-4 py-6 md:px-6 md:py-10">
-        {account?.isAdmin ? (
-          <Directory key={account.id} />
+        {localDiscovery && <p className="text-sm text-muted-foreground">Local testing · Discovery uses your configured provider keys.</p>}
+        {account?.isAdmin || localDiscovery ? (
+          <Directory key={account?.id || "local"} />
         ) : (
           <p role="status">
             {!ready
