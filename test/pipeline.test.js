@@ -126,6 +126,16 @@ test("country and investor feeds publish only the homepage origin", async () => 
   }
 });
 
+test("rebuilding a saved feed expires portfolio evidence independently of the posting", async () => {
+  const { expand } = await import("../web/src/lib/jobs.js");
+  const data = scrape([job({ homepageValidUntil: Date.now() - 1000 })]);
+  for (const feed of [allJobsPayload(data), firmPayload(data, "a16z")]) {
+    const [row] = expand(feed);
+    assert.equal(row.title, "Software Engineer");
+    assert.equal(row.domain, undefined);
+  }
+});
+
 test("a standalone rebuild of legacy results omits unverified homepages", async () => {
   const { expand } = await import("../web/src/lib/jobs.js");
   const legacy = job();

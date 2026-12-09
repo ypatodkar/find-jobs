@@ -77,16 +77,23 @@ test("a retained posting keeps its captured homepage until a successful ATS refr
   }
 });
 
-test("an ATS-hosted posting needs an independent website-to-board match", () => {
-  const co = seeded().companies["ashby:acme"];
-  const posting = job({ domain: "https://acme.test/private?token=123" });
-  for (const [key, expected] of [[undefined, undefined], ["ashby:other", undefined], [co.key, "https://acme.test"]]) {
-    const sites = { "acme.test": { website: "acme.test", key } };
-    recordSuccess(co, { jobs: [posting] }, now, [], sites);
-    assert.equal(co.lastJobs[0].homepage, expected);
+test("current website-to-board evidence applies to both ATS and discovery postings", async () => {
+  for (const fromAts of [true, false]) {
+    for (const [key, lastResolvedAt, expected] of [
+      ["ashby:acme", initial, "https://acme.test"],
+      ["ashby:other", initial, undefined],
+      ["ashby:acme", "2026-08-01", undefined],
+    ]) {
+      const state = emptyState();
+      state.portfolio = { sites: { "acme.test": { website: "acme.test", key, lastResolvedAt } } };
+      const result = await refreshRegistry(state, () => {}, options({
+        scrapeFirm: async () => ({ status: "ok", jobs: [job({ source: "board" })] }),
+        fetchAll: async () => new Map([["ashby:acme", fromAts ? { ok: true, jobs: [job()] } : { ok: false }]]),
+      }));
+      assert.equal(result.firms.vc.jobs.length, 1);
+      assert.equal(result.firms.vc.jobs[0].homepage, expected);
+    }
   }
-  recordSuccess(co, { jobs: [job({ domain: "https://jobs.ashbyhq.com" })] }, now);
-  assert.equal(co.lastJobs[0].homepage, undefined);
 });
 
 test("successful VC discovery captures the homepage for a board-only posting", async () => {
@@ -95,7 +102,7 @@ test("successful VC discovery captures the homepage for a board-only posting", a
   const result = await refreshRegistry(state, () => {}, options({ discoveryOnly: true,
     scrapeFirm: async () => ({ status: "ok", jobs: [row] }) }));
   assert.equal(result.firms.vc.jobs[0].homepage, "https://acme.test");
-  assert.equal(state.boards.vc.jobs[0].homepage, "https://acme.test");
+  assert.equal(state.boards.vc.jobs[0].capturedHomepage, "https://acme.test");
 });
 
 test("a failed first ATS fetch keeps the discovery posting without its unsupported homepage", async () => {

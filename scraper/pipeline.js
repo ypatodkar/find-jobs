@@ -115,7 +115,7 @@ function packCompanies(jobs) {
 // Together they were 1.7MB of all-jobs.json.
 //
 // `country` too: each list is one country's file, so every row in it would repeat it.
-const SERVER_ONLY_FIELDS = new Set(["locations", "sponsorship", "sponsorshipEvidence", "sponsorshipTypes", "staffCount", "domain", "homepage", "country"]);
+const SERVER_ONLY_FIELDS = new Set(["locations", "sponsorship", "sponsorshipEvidence", "sponsorshipTypes", "staffCount", "domain", "capturedHomepage", "homepage", "homepageValidUntil", "country"]);
 
 // Which list a row belongs to. Rows from before India was tracked carry no country and
 // were all American.
@@ -138,7 +138,7 @@ function publicJob(job, described) {
   }
   // Legacy results contain registry metadata but no homepage captured with the posting.
   const homepage = homepageOrigin(job.homepage);
-  if (homepage) out.domain = homepage;
+  if (homepage && (job.homepageValidUntil === undefined || Date.now() < job.homepageValidUntil)) out.domain = homepage;
   if (described && described.has(job.job_id)) out.described = true;
   if (hasIncompatiblePay(job)) {
     delete out.salaryMin;
@@ -163,7 +163,7 @@ function mergeJobs(data) {
         if (firmId && !existing.firms.includes(firmId)) existing.firms.push(firmId);
         // Prefer a live ATS record over a VC-board one.
         if (existing.source !== "ats" && j.source === "ats") {
-          Object.assign(existing, j, { firms: existing.firms, domain: j.domain, homepage: j.homepage });
+          Object.assign(existing, j, { firms: existing.firms, domain: j.domain, homepage: j.homepage, homepageValidUntil: j.homepageValidUntil });
         }
       } else {
         merged.set(key, { ...j, firms: firmId ? [firmId] : [] });
