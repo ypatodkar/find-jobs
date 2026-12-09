@@ -70,7 +70,9 @@ module.exports = async function discoveryFixtures(pool) {
   const empty = await store.dashboard(company);
   assert.equal(empty.people.length, 0);
   assert.equal(requests.length, 0);
+  assert.equal(empty.budgets.run, 10);
   const normal = await start();
+  assert.equal(normal.cap, 10_000_000);
   assert.equal(requests.length, 0);
   const [first, duplicate] = await Promise.all([store.step(normal.id, 0), store.step(normal.id, 0)]);
   assert.equal(requests.length, 1);

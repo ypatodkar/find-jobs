@@ -17,7 +17,7 @@ const angles = [
   "engineering articles and projects",
   "recruiting team",
 ];
-const defaults = { searches: 3, people: 20, exa: 10, openai: 5, jev: 5, run: 0.1 };
+const defaults = { searches: 3, people: 20, exa: 10, openai: 5, jev: 5, run: 10 };
 const error = (status, message) => Object.assign(new Error(message), { status });
 const digest = (value) => createHash("sha256").update(value).digest("hex");
 function adminAccount(account, env) {

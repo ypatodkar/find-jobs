@@ -259,7 +259,9 @@ Use the existing authenticated API release and schema migration described above.
 
 The Lambda bundle includes the checked-in company registry. To follow registry updates between API releases, set `INTELLIGENCE_REGISTRY_BUCKET` to the existing scraper state bucket and grant the Lambda role `s3:GetObject` on `_scraper/company-directory.json`. The normal registry save writes only company IDs, names and domains there. Local development reads the current scraper state when available.
 
-Discovery defaults to three standard Exa people searches and twenty people. Sol 6.2 chooses company-level queries and extracts evidence. Jev classifies relevance and seniority. Monthly discovery allowances start at $10 for Exa and $5 each for OpenAI and Jev. The combined discovery cap starts at $0.10. Change these under **Spending limits**. Each provider operation reserves a conservative maximum before dispatch. An interrupted provider request keeps its reservation if the billed amount is unknown. Run history shows retrievals, cache hits, usage, duration and estimated charges.
+Discovery defaults to three standard Exa people searches and twenty people. Sol 6.2 chooses company-level queries and extracts evidence. Jev classifies relevance and seniority. Monthly discovery allowances start at $10 for Exa and $5 each for OpenAI and Jev. The combined discovery cap starts at $10. Change these under **Spending limits**. Each provider operation reserves a conservative maximum before dispatch. An interrupted provider request keeps its reservation if the billed amount is unknown. Run history shows retrievals, cache hits, usage, duration and estimated charges.
+
+For a database initialized with the earlier $0.10 default, apply `aws/migrations/002-discovery-run-budget.sql` once to raise it to $10 for future runs.
 
 Identical retrievals are reusable for thirty days. **Run fresh searches** bypasses that cache. Stored people, evidence and run history survive cache expiry. **Compare search modes** runs the same query once per arm, with a separate $1 combined cap and the same monthly allowances. The comparison appears in run history and leaves the saved directory intact.
 

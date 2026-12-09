@@ -284,7 +284,7 @@ CREATE TABLE IF NOT EXISTS intelligence_settings (
   singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
   budgets jsonb NOT NULL
 );
-INSERT INTO intelligence_settings (budgets) VALUES ('{"exa":10,"openai":5,"jev":5,"run":0.10}')
+INSERT INTO intelligence_settings (budgets) VALUES ('{"exa":10,"openai":5,"jev":5,"run":10}')
   ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS intelligence_runs (
   id uuid PRIMARY KEY, company_id text NOT NULL, company jsonb NOT NULL,

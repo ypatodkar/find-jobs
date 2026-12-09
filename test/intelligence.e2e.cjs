@@ -6,7 +6,7 @@ const { chromium } = require("playwright");
 const root = path.resolve(__dirname, "../web/dist");
 const types = { ".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".woff2": "font/woff2" };
 const company = { id: "fixture:studio", name: "Fixture Studio", domain: "fixture.example" };
-const budgets = { exa: 10, openai: 5, jev: 5, run: 0.1 };
+const budgets = { exa: 10, openai: 5, jev: 5, run: 10 };
 const roles = ["CTO", "Engineering Managers"];
 const profile = {
   id: "p1",
@@ -73,7 +73,7 @@ async function main() {
               status: "ready",
               phase: "plan",
               version: 0,
-              cap: 100000,
+              cap: budgets.run * 1e6,
               found: 0,
             },
           ];

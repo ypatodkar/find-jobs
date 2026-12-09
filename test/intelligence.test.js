@@ -32,6 +32,7 @@ test("only the configured authenticated account has admin capability", () => {
 test("limits and role selection are validated before providers run", () => {
   assert.equal(defaults.searches, 3);
   assert.equal(defaults.people, 20);
+  assert.equal(defaults.run, 10);
   assert.throws(() => criteria({ roles: ["CTO"], searches: 0 }));
   assert.throws(() => budgetSettings({ exa: -1, openai: 5, jev: 5, run: 0.1 }));
   assert.throws(() => criteria({ roles: [] }));

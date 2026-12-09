@@ -40,6 +40,15 @@ async function main() {
     const migration = fs.readFileSync(path.join(root, 'aws/migrations/001-analysis-feedback.sql'), 'utf8');
     await pool.query(migration); await pool.query(migration);
     await require('./intelligence-fixtures.cjs')(pool);
+    const budgetMigration = fs.readFileSync(path.join(root, 'aws/migrations/002-discovery-run-budget.sql'), 'utf8');
+    await pool.query("UPDATE intelligence_settings SET budgets = budgets || '{\"run\":0.10,\"jev\":7}'::jsonb");
+    await pool.query(budgetMigration);
+    const upgraded = (await pool.query('SELECT budgets FROM intelligence_settings')).rows[0].budgets;
+    assert.equal(upgraded.run, 10);
+    assert.equal(upgraded.jev, 7);
+    await pool.query("UPDATE intelligence_settings SET budgets = jsonb_set(budgets, '{run}', '2')");
+    await pool.query(budgetMigration);
+    assert.equal((await pool.query('SELECT budgets FROM intelligence_settings')).rows[0].budgets.run, 2);
     const now = Date.now(), resume = 'r_abcdefghijklmnop';
     for (const account of ['owner', 'other']) {
       await pool.query('INSERT INTO accounts (id, google_sub, email, created_at, last_login_at) VALUES ($1,$1,$2,$3,$3)', [account, `${account}@example.invalid`, now]);
