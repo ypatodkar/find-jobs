@@ -5,7 +5,7 @@
 
 const { BOARDS } = require("./boards");
 const { refreshRegistry } = require("./registry-pipeline");
-const { emptyState } = require("./registry");
+const { emptyState, boardKey } = require("./registry");
 const { hasIncompatiblePay } = require("./salary");
 
 async function runScrape(onEvent = () => {}, options = {}) {
@@ -67,7 +67,8 @@ function resultsPayload(data) {
 // merged registry value, so 41 companies published two different `size` values and the
 // company-size filter matched some of their roles but not others. One value per
 // company, first non-empty wins — the same rule ats.js already uses to merge them.
-const COMPANY_FIELDS = ["logo", "markets", "domain", "staffCount", "size", "stage", "hq"];
+const SHARED_COMPANY_FIELDS = ["logo", "markets", "staffCount", "size", "stage", "hq"];
+const COMPANY_FIELDS = [...SHARED_COMPANY_FIELDS, "domain"];
 
 const isEmpty = (v) => v == null || (Array.isArray(v) && v.length === 0);
 
@@ -83,15 +84,21 @@ function packCompanies(jobs) {
     let co = byName.get(job.company);
     if (!co) {
       co = { n: job.company };
+      if (job.domain) co.domain = job.domain;
       byName.set(job.company, co);
       order.push(co);
+    } else if (co.domain !== job.domain) {
+      // A name can refer to multiple employers. Only share a homepage when every
+      // row supplies the same one. Otherwise each listing keeps its own evidence.
+      delete co.domain;
     }
-    for (const f of COMPANY_FIELDS) if (isEmpty(co[f]) && !isEmpty(job[f])) co[f] = job[f];
+    for (const f of SHARED_COMPANY_FIELDS) if (isEmpty(co[f]) && !isEmpty(job[f])) co[f] = job[f];
   }
   const index = new Map(order.map((co, i) => [co.n, i]));
 
   const packed = jobs.map((job) => {
     const out = { c: index.get(job.company) };
+    if (job.domain && !order[out.c].domain) out.domain = job.domain;
     for (const k of Object.keys(job)) {
       if (k === "company" || COMPANY_FIELDS.includes(k)) continue;
       out[k] = job[k];
@@ -151,11 +158,15 @@ function mergeJobs(data) {
       if (existing) {
         if (firmId && !existing.firms.includes(firmId)) existing.firms.push(firmId);
         // Prefer a live ATS record over a VC-board one.
-        const domain = existing.domain || j.domain;
-        if (existing.source !== "ats" && j.source === "ats") {
-          Object.assign(existing, j, { firms: existing.firms });
+        const preferred = existing.source !== "ats" && j.source === "ats" ? j : existing;
+        const other = preferred === j ? existing : j;
+        let domain = preferred.domain;
+        if (!domain && other.domain) {
+          const board = boardKey(preferred);
+          if (board && board === boardKey(other)) domain = other.domain;
         }
-        if (!existing.domain && domain) existing.domain = domain;
+        if (preferred === j) Object.assign(existing, j, { firms: existing.firms, url: j.url });
+        existing.domain = domain;
       } else {
         merged.set(key, { ...j, firms: firmId ? [firmId] : [] });
       }

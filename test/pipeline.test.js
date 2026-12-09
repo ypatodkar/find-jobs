@@ -111,13 +111,38 @@ test("the all-jobs download leaves out server-only fields and empty values", () 
   assert.equal(co.domain, "acme.test");
 });
 
-test("a duplicate listing keeps a known company domain regardless of source order", () => {
-  const board = job({ source: "board" });
-  const ats = job({ domain: null });
+test("a duplicate listing can share a domain from the same employer ATS board", () => {
+  const url = "https://jobs.lever.co/acme/123";
+  const board = job({ source: "board", url });
+  const ats = job({ domain: null, url });
   for (const rows of [[board, ats], [ats, board]]) {
     const out = allJobsPayload(scrape(rows));
     assert.equal(out.jobs.length, 1);
     assert.equal(out.companies[out.jobs[0].c].domain, "acme.test");
+  }
+});
+
+test("same-name employers keep their own links through packing and browser expansion", async () => {
+  const { expand } = await import("../web/src/lib/jobs.js");
+  const rows = ["alpha.test", "beta.test", undefined].map((domain, i) =>
+    job({ job_id: "role_" + i, title: "Engineer " + i, domain }));
+  for (const input of [rows, [...rows].reverse(), [rows[0], rows[2]]]) {
+    const payload = allJobsPayload(scrape(input));
+    assert.equal(payload.companies[0].domain, undefined);
+    assert.deepEqual(expand(payload).map(j => [j.job_id, j.domain]), input.map(j => [j.job_id, j.domain]));
+  }
+});
+
+test("a name, title and city match cannot transfer a homepage across unknown or different boards", () => {
+  const board = job({ source: "board", url: "https://jobs.lever.co/first/1" });
+  for (const url of ["https://jobs.lever.co/second/2", "https://other.test/jobs/1", undefined]) {
+    const ats = job({ url });
+    delete ats.domain;
+    for (const rows of [[board, ats], [ats, board]]) {
+      const [merged] = mergeJobs(scrape(rows));
+      assert.equal(merged.source, "ats");
+      assert.equal(merged.domain, undefined);
+    }
   }
 });
 
