@@ -37,17 +37,38 @@ function Outbound({ href, children }) {
     </a>
   );
 }
-export function People({ people }) {
+export function People({ people, latest }) {
+  const [allSaved, setAllSaved] = useState(false);
+  const hasRunFilter = latest?.personIds && latest.personIds.length !== people.length;
+  const directory =
+    hasRunFilter && !allSaved ? people.filter((p) => latest.personIds.includes(p.id)) : people;
   const [filters, setFilters] = useState({ name: "", title: "", seniority: "", location: "" });
-  const visible = people.filter((p) =>
-    Object.entries(filters).every(([k, v]) => (p[k] || "").toLowerCase().includes(v.trim().toLowerCase())),
+  const visible = directory.filter((p) =>
+    Object.entries(filters).every(([k, v]) =>
+      (k === "title" ? [p.title, p.role].filter(Boolean).join(" ") : p[k] || "")
+        .toLowerCase()
+        .includes(v.trim().toLowerCase()),
+    ),
   );
   return (
     <section className={card}>
       <h2 className={heading}>
-        People <Badge variant="secondary">{people.length}</Badge>
+        People <Badge variant="secondary">{directory.length}</Badge>
       </h2>
-      {people.length > 0 && (
+      {hasRunFilter && (
+        <label className={label}>
+          Show people
+          <select
+            className="w-fit rounded-md border bg-background px-2 py-1"
+            value={allSaved ? "all" : "latest"}
+            onChange={(e) => setAllSaved(e.target.value === "all")}
+          >
+            <option value="latest">Latest completed run ({latest.personIds.length})</option>
+            <option value="all">All saved people ({people.length})</option>
+          </select>
+        </label>
+      )}
+      {directory.length > 0 && (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {Object.entries({
             name: "Name",
@@ -68,9 +89,11 @@ export function People({ people }) {
       )}
       {!visible.length && (
         <p className="text-sm text-muted-foreground">
-          {people.length
-            ? "No people match these filters."
-            : "No people discovered yet. Choose roles and start discovery to find people at this company."}
+          {hasRunFilter && !allSaved && !directory.length
+            ? "This run retained no people."
+            : people.length
+              ? "No people match these filters."
+              : "No people discovered yet. Choose roles and start discovery to find people at this company."}
         </p>
       )}
       {visible.map((p) => (
@@ -84,12 +107,12 @@ export function People({ people }) {
           </summary>
           <div className="mt-3 space-y-3 text-sm">
             <p>
-              {p.verifiedAt
-                ? "Employment corroborated · " + local(p.verifiedAt)
-                : "Employment awaiting corroboration"}{" "}
-              · {p.seniority} · {p.relevance === "yes" ? "Relevant" : "Relevance uncertain"}
+              {p.verifiedAt ? "Employment verified · " + local(p.verifiedAt) : "Employment uncertain"} ·{" "}
+              {[p.role, p.seniority].filter(Boolean).join(" · ")} ·{" "}
+              {p.relevance === "yes" ? "Relevant" : "Relevance uncertain"}
               {p.confidence != null && " (" + Math.round(p.confidence * 100) + "%)"}
             </p>
+            {p.employmentReason && <p>{p.employmentReason}</p>}
             <dl className="grid gap-x-4 gap-y-2 sm:grid-cols-[11rem_1fr]">
               {Object.entries(fields).map(([k, title]) => (
                 <div key={k} className="contents">
@@ -104,7 +127,12 @@ export function People({ people }) {
                     ) : (
                       p[k]
                     )}
-                    {p[k] && (
+                    {p.fieldSources?.[k]?.map((url) => (
+                      <span className="ml-2 text-xs" key={url}>
+                        <Outbound href={url}>Source</Outbound>
+                      </span>
+                    ))}
+                    {p[k] && !p.fieldSources?.[k]?.length && (
                       <span className="ml-2 text-xs text-muted-foreground">
                         {p.corroboratedFields?.[k]
                           ? "Corroborated · " + local(p.corroboratedFields[k])
@@ -131,7 +159,68 @@ export function People({ people }) {
     </section>
   );
 }
-export function RunLog({ run, load, resume, busy }) {
+function JsonDetails({ label, data }) {
+  if (data == null) return null;
+  return (
+    <details>
+      <summary className="cursor-pointer">{label}</summary>
+      <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-all text-xs">
+        {JSON.stringify(data, null, 2)}
+      </pre>
+    </details>
+  );
+}
+function CallTrace({ runId, call, load }) {
+  const [trace, setTrace] = useState(null),
+    [error, setError] = useState(""),
+    [loading, setLoading] = useState(false);
+  async function open() {
+    setLoading(true);
+    setError("");
+    try {
+      const detail = await load(runId, call.step);
+      if (detail.cachedFrom) {
+        const original = await load(detail.cachedFrom.run, detail.cachedFrom.step);
+        detail.response = original.response;
+      }
+      setTrace(detail);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+  if (!call.traced)
+    return <p className="text-xs text-muted-foreground">Full trace unavailable for this earlier call.</p>;
+  if (!trace)
+    return (
+      <div>
+        <button className="underline" disabled={loading} onClick={open}>
+          {loading ? "Loading…" : "View call trace"}
+        </button>
+        {error && <p>{error}</p>}
+      </div>
+    );
+  return (
+    <div className="mt-2 space-y-1">
+      <JsonDetails label="Provider request" data={trace.request} />
+      {call.provider === "openai" && trace.request?.input && (
+        <JsonDetails label="OpenAI input" data={JSON.parse(trace.request.input)} />
+      )}
+      <JsonDetails
+        label={call.provider === "exa" ? "Raw Exa response" : "Provider response"}
+        data={trace.response}
+      />
+      {trace.cachedFrom && !trace.response && <p>Original retrieval predates raw-response logging.</p>}
+      <JsonDetails label="Replayed from" data={trace.replayedFrom} />
+      <JsonDetails label="Structured decision" data={trace.structured} />
+      <JsonDetails label="Extracted candidates" data={trace.structured?.people} />
+      <JsonDetails label="Validation decisions and reasons" data={trace.decisions} />
+      <JsonDetails label="Final persisted candidates" data={trace.persisted} />
+    </div>
+  );
+}
+export function RunLog({ run, load, loadTrace, resume, busy }) {
   const [calls, setCalls] = useState(null),
     [failure, setFailure] = useState("");
   const [open, setOpen] = useState(false);
@@ -154,7 +243,14 @@ export function RunLog({ run, load, resume, busy }) {
           onClick={toggle}
           aria-expanded={open}
         >
-          {run.mode === "comparison" ? "Standard vs Deep" : "Discovery"} · {local(run.started)}
+          {run.scoringOnly
+            ? "Scoring replay"
+            : run.mode === "comparison"
+              ? "Standard vs Deep"
+              : run.mode === "replay"
+                ? "Saved-results replay"
+                : "Discovery"}{" "}
+          · {local(run.started)}
         </button>
         <Badge variant="secondary">{run.status}</Badge>
         {["ready", "working"].includes(run.status) && (
@@ -210,6 +306,7 @@ export function RunLog({ run, load, resume, busy }) {
                       </p>
                       {c.query && <p className="mt-2">{c.query}</p>}
                       {c.error && <p>{c.error}</p>}
+                      <CallTrace runId={run.id} call={c} load={loadTrace} />
                       {c.usage && Object.keys(c.usage).length > 0 && (
                         <details>
                           <summary>Provider usage</summary>

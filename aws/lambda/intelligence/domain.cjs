@@ -114,8 +114,6 @@ const normalize = (value) =>
     .replace(/\s+/g, " ")
     .trim()
     .toLowerCase();
-const includes = (hay, needle) =>
-  typeof needle === "string" && needle.trim() && normalize(hay).includes(normalize(needle));
 const fieldNames = [
   "location",
   "linkedin",
@@ -127,101 +125,83 @@ const fieldNames = [
   "articles",
   "projects",
 ];
-function acceptPeople(items, sources, company, knownPeople = []) {
+const listFields = new Set(["experience", "interests", "articles", "projects"]);
+function publicEmails(source) {
+  const text = source.text.slice(0, source.publicTextLength ?? source.text.length);
+  return [...new Set(text.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi) || [])];
+}
+function formatField(key, values, source) {
+  if (!Array.isArray(values) || !values.length || !values.every((v) => typeof v === "string" && v.trim()))
+    return null;
+  if (listFields.has(key)) return values;
+  const [value] = values;
+  if (key === "email")
+    return publicEmails(source).find((email) => email.toLowerCase() === value.toLowerCase()) || null;
+  if (["linkedin", "github", "portfolio"].includes(key)) {
+    const url = safeUrl(value);
+    if (!url) return null;
+    const u = new URL(url),
+      host = u.hostname.replace(/^www\./, "");
+    if (key === "linkedin" && (host !== "linkedin.com" || !/^\/in\/[^/]+\/?$/.test(u.pathname))) return null;
+    if (key === "github" && (host !== "github.com" || !/^\/[\w-]+\/?$/.test(u.pathname))) return null;
+    return url;
+  }
+  return value;
+}
+// Sol owns semantic verification. Here we validate types and resolve citations
+// against the exact source array in the recorded extraction request.
+function acceptPeople(items, sources, company, knownPeople = [], decisions = []) {
+  if (!Array.isArray(items)) throw error(502, "Missing extracted candidate array.");
   const people = [];
-  for (const c of Array.isArray(items) ? items : []) {
-    if (
-      !c ||
-      typeof c.name !== "string" ||
-      !c.name.trim() ||
-      c.name.length > 160 ||
-      typeof c.title !== "string" ||
-      !c.title.trim() ||
-      c.title.length > 200 ||
-      normalize(c.employer) !== normalize(company.name)
-    )
+  for (const [index, c] of items.entries()) {
+    const name = typeof c?.name === "string" ? c.name.trim() : "";
+    if (!name) {
+      decisions.push({ index, action: "invalid", reason: "Candidate has no usable name." });
       continue;
+    }
     const evidence = [];
-    for (const claim of Array.isArray(c.evidence) ? c.evidence : []) {
-      const s = sources[claim?.source];
-      if (
-        !s ||
-        typeof claim.quote !== "string" ||
-        !claim.quote.trim() ||
-        claim.quote.length > 1800 ||
-        !includes(s.text, claim.quote) ||
-        !includes(claim.quote, c.name)
-      )
+    const issues = [];
+    for (const e of Array.isArray(c.evidence) ? c.evidence : []) {
+      const src = Number.isInteger(e?.source) && sources[e.source];
+      if (!src || !safeUrl(src.url) || typeof e.quote !== "string" || !e.quote.trim()) {
+        issues.push("Invalid evidence reference or excerpt.");
         continue;
-      evidence.push({
-        url: s.url,
-        quote: claim.quote,
-        retrievedAt: s.retrievedAt,
-        publicExcerpt: includes(s.text.slice(0, s.publicTextLength ?? s.text.length), claim.quote),
-      });
+      }
+      evidence.push({ url: src.url, quote: e.quote, retrievedAt: src.retrievedAt });
     }
-    const employment = evidence.filter((e) => includes(e.quote, c.title) && includes(e.quote, company.name));
-    if (!employment.length) continue;
-    const verified = new Set(employment.map((e) => new URL(e.url).hostname.replace(/^www\./, ""))).size > 1;
+    const reason = typeof c.reason === "string" && c.reason.trim() ? c.reason : null;
+    const supported = evidence.length > 0 && !!reason;
+    if (c.employment === "incorrect" && supported) {
+      decisions.push({ index, name, action: "rejected", stage: "employment", reason, evidence });
+      continue;
+    }
+    const employment = c.employment === "verified" && supported ? "verified" : "uncertain";
     const person = {
-      name: c.name.trim(),
-      title: c.title.trim(),
+      name,
+      title: evidence.length && typeof c.title === "string" ? c.title.trim() || null : null,
       company: company.name,
+      employment,
+      employmentReason: reason || "Current employment is unconfirmed.",
       evidence,
-      verifiedAt: verified ? new Date().toISOString() : null,
+      verifiedAt: employment === "verified" ? new Date().toISOString() : null,
+      fieldSources: {},
     };
-    if (knownPeople.some((p) => p.id === c.sameAs && normalize(p.name) === normalize(person.name)))
-      person.sameAs = c.sameAs;
-    for (const k of fieldNames) {
-      const v = c[k];
-      if (["experience", "interests", "articles", "projects"].includes(k)) {
-        const list = Array.isArray(v)
-          ? v
-              .filter(
-                (x) => typeof x === "string" && x.length <= 600 && evidence.some((e) => includes(e.quote, x)),
-              )
-              .slice(0, 12)
-          : [];
-        person[k] = list.length ? list : null;
-      } else if (["linkedin", "github", "portfolio"].includes(k)) {
-        const url = safeUrl(v);
-        const cited =
-          url &&
-          evidence.some(
-            (e) =>
-              safeUrl(e.url) === url ||
-              (e.quote.match(/https?:\/\/[^\s"<>]+/gi) || []).some(
-                (link) => safeUrl(link.replace(/[),.;]+$/, "")) === url,
-              ),
-          );
-        const u = cited ? new URL(url) : null;
-        const host = u?.hostname.replace(/^www\./, "");
-        const ok =
-          k === "linkedin"
-            ? host === "linkedin.com" && /^\/in\/[^/]+\/?$/.test(u.pathname)
-            : k === "github"
-              ? host === "github.com" && /^\/[\w-]+\/?$/.test(u.pathname)
-              : !!u;
-        person[k] = ok && cited ? url : null;
-      } else if (k === "email") {
-        const address = typeof v === "string" ? v.toLowerCase() : "";
-        const workDomain = company.domain && address.endsWith("@" + company.domain.toLowerCase());
-        person.email =
-          /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address) &&
-          evidence.some(
-            (e) =>
-              e.publicExcerpt &&
-              (e.quote.toLowerCase().match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/g) || []).includes(
-                address,
-              ) &&
-              (workDomain || /\b(work|professional|business)\s+(email|contact)\b/i.test(e.quote)),
-          )
-            ? address
-            : null;
-      } else
-        person[k] =
-          typeof v === "string" && v.length <= 200 && evidence.some((e) => includes(e.quote, v)) ? v : null;
+    if (c.sameAs && knownPeople.some((p) => p.id === c.sameAs)) person.sameAs = c.sameAs;
+    for (const key of fieldNames) person[key] = null;
+    for (const a of Array.isArray(c.attributes) ? c.attributes : []) {
+      if (!fieldNames.includes(a?.field)) continue;
+      const src = Number.isInteger(a.source) && sources[a.source];
+      const value = src && safeUrl(src.url) ? formatField(a.field, a.values, src) : null;
+      if (!value) {
+        issues.push(a.field + ": invalid value or source reference.");
+        continue;
+      }
+      person[a.field] = listFields.has(a.field)
+        ? [...new Set([...(person[a.field] || []), ...value])]
+        : value;
+      (person.fieldSources[a.field] ||= []).push(src.url);
     }
+    decisions.push({ index, name, action: "retained", employment, reason: person.employmentReason, issues });
     people.push(person);
   }
   return people;
@@ -233,13 +213,6 @@ function identities(p) {
       const u = new URL(p[k]);
       keys.push(k + ":" + u.pathname.toLowerCase().replace(/\/$/, ""));
     }
-  if (p.email) keys.push("email:" + p.email);
-  for (const e of p.evidence) {
-    const u = new URL(e.url);
-    u.search = "";
-    u.hash = "";
-    keys.push("source:" + digest(normalize(p.name) + "|" + u.href.replace(/\/$/, "")));
-  }
   return [...new Set(keys)];
 }
 module.exports = {
@@ -257,4 +230,5 @@ module.exports = {
   acceptPeople,
   identities,
   fieldNames,
+  publicEmails,
 };

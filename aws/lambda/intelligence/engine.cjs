@@ -1,4 +1,5 @@
-const { makeQuery, acceptPeople, identities, normalize, fieldNames } = require("./domain.cjs");
+const { randomUUID } = require("node:crypto");
+const { makeQuery, acceptPeople, identities } = require("./domain.cjs");
 
 function initialState() {
   return { phase: "plan", arm: "standard", queries: [], found: [], sources: [], pending: [], comparison: {} };
@@ -6,67 +7,45 @@ function initialState() {
 const ambiguous = Symbol("ambiguous identity");
 function matchPerson(records, candidate) {
   const keys = identities(candidate);
-  const matching = records.filter((p) =>
-    identities(p).some(
-      (k) => keys.includes(k) && (!k.startsWith("email:") || normalize(p.name) === normalize(candidate.name)),
-    ),
-  );
-  // Same-name evidence on another site can corroborate an identity if the title
-  // also agrees and there is no conflicting professional account.
-  const named = records.filter(
+  const matching = records.filter(
     (p) =>
-      normalize(p.name) === normalize(candidate.name) && normalize(p.title) === normalize(candidate.title),
+      (p.id && (p.id === candidate.sameAs || p.id === candidate.id)) ||
+      identities(p).some((k) => keys.includes(k)),
   );
-  const resolved = named.filter((p) => p.id && p.id === candidate.sameAs);
-  const pool = matching.length ? matching : resolved;
-  const compatible = pool.filter((p) =>
-    ["linkedin", "github"].every(
-      (k) =>
-        !p[k] ||
-        !candidate[k] ||
-        identities(p).find((v) => v.startsWith(k + ":")) === keys.find((v) => v.startsWith(k + ":")),
-    ),
-  );
-  if (compatible.length > 1) return ambiguous;
-  return compatible[0] || null;
+  return matching.length > 1 ? ambiguous : matching[0] || null;
 }
 function mergePerson(old, candidate) {
   const merged = { ...candidate, ...old };
-  delete merged.sameAs;
   for (const [k, v] of Object.entries(candidate)) {
-    if (v == null || k === "evidence" || k === "id" || k === "sameAs") continue;
+    if (v == null || ["id", "sameAs", "evidence", "fieldSources"].includes(k)) continue;
     merged[k] = Array.isArray(v) ? [...new Set([...(old[k] || []), ...v])] : v;
   }
+  delete merged.sameAs;
   const evidence = new Map();
   for (const e of [...(old.evidence || []), ...candidate.evidence])
     evidence.set(JSON.stringify([e.url, e.quote]), e);
   merged.evidence = [...evidence.values()];
-  const key = normalize(merged.title);
-  const employment = merged.evidence.filter((e) =>
-    [key, normalize(merged.company), normalize(merged.name)].every((s) => normalize(e.quote).includes(s)),
-  );
-  merged.verifiedAt =
-    new Set(employment.map((e) => new URL(e.url).hostname.replace(/^www\./, ""))).size > 1
-      ? new Date().toISOString()
-      : null;
-  merged.corroboratedFields = {};
-  for (const field of fieldNames) {
-    if (!merged[field]) continue;
-    const values = [].concat(merged[field]);
-    const corroborated = values.every((value) => {
-      const sources = merged.evidence.filter(
-        (e) =>
-          (field !== "email" || e.publicExcerpt) &&
-          (e.url === value || normalize(e.quote).includes(normalize(value))),
-      );
-      return new Set(sources.map((e) => new URL(e.url).hostname.replace(/^www\./, ""))).size > 1;
-    });
-    if (corroborated) merged.corroboratedFields[field] = new Date().toISOString();
+  merged.fieldSources = { ...old.fieldSources };
+  for (const [key, urls] of Object.entries(candidate.fieldSources || {})) {
+    merged.fieldSources[key] =
+      Array.isArray(candidate[key]) || old[key] === candidate[key]
+        ? [...new Set([...(old.fieldSources?.[key] || []), ...urls])]
+        : urls;
   }
+  merged.verifiedAt = merged.employment === "verified" ? candidate.verifiedAt || old.verifiedAt : null;
   return merged;
+}
+function loadReplayBatch(state) {
+  const batch = state.batches.shift();
+  if (!batch) {
+    state.phase = "done";
+    return;
+  }
+  Object.assign(state, batch, { phase: batch.pending ? "score" : "extract", next: null });
 }
 function afterBatch(run) {
   const s = run.state;
+  if (run.mode === "replay") return loadReplayBatch(s);
   if (run.mode === "comparison") {
     s.comparison[s.arm] = {
       people: s.found.map((p) => ({ name: p.name, title: p.title, relevance: p.relevance })),
@@ -92,7 +71,7 @@ function afterBatch(run) {
   }
   s.phase = "done";
 }
-function advance(run, result) {
+function advance(run, result, decisions = []) {
   const s = run.state;
   let persist = [];
   if (s.phase === "search") {
@@ -103,35 +82,97 @@ function advance(run, result) {
   } else if (s.phase === "score") {
     s.pending.forEach((p, i) => {
       const person = { ...p, ...result[i] };
-      if (person.relevance === "no") return;
+      if (person.relevance === "no" && person.confidence >= 0.85 && person.evidence.length) {
+        decisions.push({
+          name: p.name,
+          action: "rejected",
+          stage: "relevance",
+          reason: person.relevanceReason,
+          classification: result[i],
+          evidence: p.evidence,
+        });
+        return;
+      }
+      if (person.relevance === "no") person.relevance = "unknown";
       const old = matchPerson(s.found, person);
       if (old === ambiguous) {
         (s.unresolved ||= []).push(person);
+        decisions.push({
+          name: p.name,
+          action: "unresolved",
+          reason: "Multiple existing identity references conflict.",
+        });
         return;
       }
-      if (old) Object.assign(old, mergePerson(old, person));
-      else if (s.found.length < run.criteria.people) s.found.push(person);
-      else return;
-      if (run.mode === "discovery") persist.push(person);
+      if (!old && s.found.length >= run.criteria.people) {
+        decisions.push({ name: p.name, action: "limit", reason: "Configured people limit reached." });
+        return;
+      }
+      if (old) {
+        person.id = old.id;
+        Object.assign(old, mergePerson(old, person));
+      } else {
+        person.id = person.sameAs || randomUUID();
+        s.found.push({ ...person });
+      }
+      decisions.push({
+        name: p.name,
+        action: "retained",
+        personId: person.id,
+        reason:
+          person.relevance === "yes" ? "Relevant to the selected criteria." : "Relevance remains uncertain.",
+        classification: result[i],
+      });
+      if (run.mode !== "comparison") {
+        const saved = persist.findIndex((p) => p.id === person.id);
+        if (saved < 0) persist.push(person);
+        else persist[saved] = mergePerson(persist[saved], person);
+      }
     });
     s.pending = [];
     afterBatch(run);
   } else {
     const canSearch =
       s.phase === "plan" || (run.mode === "discovery" && s.queries.length < run.criteria.searches);
-    s.next = canSearch && result.next ? makeQuery(run.company, run.criteria, result.next) : null;
+    s.next = null;
+    if (canSearch && result.next) {
+      try {
+        s.next = makeQuery(run.company, run.criteria, result.next);
+      } catch (e) {
+        if (s.phase === "plan") throw e;
+        decisions.push({ action: "ignored follow-up", reason: e.message });
+      }
+    }
     if (s.phase === "plan") {
       s.query = s.next;
       s.phase = s.query ? "search" : "done";
     } else {
-      s.pending = acceptPeople(result.people, s.sources, run.company, run.knownPeople).slice(
-        0,
-        run.criteria.people,
+      s.pending = acceptPeople(result.people, s.sources, run.company, run.knownPeople, decisions);
+      const reported = new Set(
+        result.people.flatMap((p) => (Array.isArray(p?.evidence) ? p.evidence.map((e) => e?.source) : [])),
       );
+      for (const entry of Array.isArray(result.skippedSources) ? result.skippedSources : []) {
+        if (Number.isInteger(entry?.source) && s.sources[entry.source]) {
+          reported.add(entry.source);
+          decisions.push({
+            action: "source skipped",
+            url: s.sources[entry.source].url,
+            reason: entry.reason,
+          });
+        }
+      }
+      s.sources.forEach((src, i) => {
+        if (!reported.has(i))
+          decisions.push({
+            action: "source unaccounted for",
+            url: src.url,
+            reason: "OpenAI returned no candidate citation or skip explanation for this source.",
+          });
+      });
       if (s.pending.length) s.phase = "score";
       else afterBatch(run);
     }
   }
   return persist;
 }
-module.exports = { ambiguous, initialState, matchPerson, mergePerson, advance };
+module.exports = { loadReplayBatch, ambiguous, initialState, matchPerson, mergePerson, advance };

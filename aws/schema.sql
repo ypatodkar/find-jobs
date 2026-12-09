@@ -307,3 +307,6 @@ CREATE TABLE IF NOT EXISTS intelligence_people (
   id uuid PRIMARY KEY, company_id text NOT NULL, profile jsonb NOT NULL
 );
 CREATE INDEX IF NOT EXISTS intelligence_company_people ON intelligence_people(company_id);
+
+-- Private per-step provider payloads and outcomes are loaded on demand.
+ALTER TABLE intelligence_calls ADD COLUMN IF NOT EXISTS trace jsonb;

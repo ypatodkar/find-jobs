@@ -45,6 +45,8 @@ function createIntelligenceApi(db, env) {
       if (method === "POST") return store.start(company, body);
       return { ...(await store.dashboard(company)), roles };
     }
+    const trace = path.match(/^\/runs\/([a-f0-9-]+)\/calls\/(\d+)$/i);
+    if (trace && method === "GET") return store.trace(trace[1], Number(trace[2]));
     const run = path.match(/^\/runs\/([a-f0-9-]+)\/(step|history)$/i);
     if (run && method === "POST" && run[2] === "step") return store.step(run[1], body.version);
     if (run && method === "GET" && run[2] === "history") return store.history(run[1]);

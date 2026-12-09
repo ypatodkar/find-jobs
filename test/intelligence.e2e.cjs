@@ -80,6 +80,22 @@ async function main() {
           paid++;
           return json(runs[0]);
         }
+        if (p.endsWith("/history"))
+          return json([
+            { step: 0, provider: "openai", phase: "extract", arm: "standard", traced: true, cost: 0 },
+          ]);
+        if (p.endsWith("/calls/0"))
+          return json({
+            request: { model: "fixture", input: JSON.stringify({ company, sources: [] }) },
+            structured: { people: [profile] },
+            decisions: [
+              {
+                name: profile.name,
+                action: "retained",
+                reason: "Profile heading and employment history agree.",
+              },
+            ],
+          });
         if (p.endsWith("/step")) {
           paid++;
           people = [profile];
@@ -121,6 +137,11 @@ async function main() {
       await page.getByText("No people match these filters.").waitFor();
       await page.reload();
       await page.getByText("Mira Sample", { exact: true }).waitFor();
+      assert.equal(paid, 2);
+      await page.getByRole("button", { name: /Discovery ·/ }).click();
+      await page.getByRole("button", { name: "View call trace" }).click();
+      await page.getByText("Validation decisions and reasons", { exact: true }).click();
+      await page.getByText("Profile heading and employment history agree.", { exact: false }).waitFor();
       assert.equal(paid, 2);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       assert.deepEqual(errors, []);

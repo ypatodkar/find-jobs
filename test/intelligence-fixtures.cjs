@@ -11,9 +11,10 @@ module.exports = async function discoveryFixtures(pool) {
   const person = {
     name: "Mira Sample",
     title: "CTO",
-    employer: company.name,
+    employment: "verified",
+    reason: "The profile and team listing establish current employment.",
     location: "Berlin",
-    email: "mira@fixture.example",
+    attributes: [{ field: "email", values: ["mira@fixture.example"], source: 0 }],
     evidence: [{ source: 0, quote: text }],
   };
   const requests = [];
@@ -24,7 +25,7 @@ module.exports = async function discoveryFixtures(pool) {
       assert.equal(body.model, "gpt-6.2-sol");
       const input = JSON.parse(body.input);
       const decision = input.sources.length
-        ? { people: [person] }
+        ? { people: [{ ...person, sameAs: input.knownPeople?.[0]?.id }], skippedSources: [] }
         : {
             next: {
               roles: ["CTO"],
@@ -49,6 +50,7 @@ module.exports = async function discoveryFixtures(pool) {
       model: body.model,
       answers: {
         fit0: { type: "choice", choice: "yes", confidence: 0.95 },
+        role0: { type: "choice", choice: "r0", confidence: 0.91 },
         level0: { type: "choice", choice: "executive", confidence: 0.98 },
       },
       usage: { input_tokens: 320 },
@@ -81,7 +83,7 @@ module.exports = async function discoveryFixtures(pool) {
   assert.equal(completed.status, "complete");
   assert.equal(completed.found, 1);
   let dash = await store.dashboard(company);
-  assert.equal(dash.people[0].email, person.email);
+  assert.equal(dash.people[0].email, "mira@fixture.example");
   assert.equal(dash.people[0].github, null);
   assert.equal(dash.people[0].seniority, "executive");
   assert.equal(dash.people[0].evidence.length, 1);
@@ -111,6 +113,27 @@ module.exports = async function discoveryFixtures(pool) {
   assert.equal(deep.type, "deep");
   assert.equal(standard.query, deep.query);
   assert.ok(deep.outputSchema);
+  const replay = await finish(await store.replay([normal.id, pilot.id]));
+  assert.equal(replay.status, "complete");
+  assert.equal(replay.found, 1);
+  const replayCalls = await store.history(replay.id);
+  assert.ok(replayCalls.every((c) => c.provider !== "exa" && c.phase !== "plan"));
+  const originalExa = await store.trace(normal.id, 1);
+  assert.equal(originalExa.response.results[0].text, text);
+  const extraction = await store.trace(replay.id, 0),
+    scoring = await store.trace(replay.id, 1);
+  assert.equal(extraction.structured.people[0].name, person.name);
+  assert.equal(extraction.decisions[0].employment, "verified");
+  assert.ok(extraction.request.input);
+  assert.ok(extraction.replayedFrom);
+  assert.equal(scoring.response.answers.role0.choice, "r0");
+  assert.equal(scoring.persisted[0].profile.id, originalId);
+  const beforeRescore = requests.length;
+  const rescore = await finish(await store.replay([replay.id], { rescore: true }));
+  assert.equal(rescore.status, "complete");
+  assert.equal(rescore.found, 1);
+  assert.ok(requests.slice(beforeRescore).every((r) => r.url.includes("typesafe")));
+  assert.equal((await store.dashboard(company)).people[0].id, originalId);
   await assert.rejects(start({ mode: "comparison", searches: 1 }), /two searches/);
   await store.settings({ exa: 10, openai: 5, jev: 5, run: 0 });
   let before = requests.length;

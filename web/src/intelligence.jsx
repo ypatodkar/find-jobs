@@ -153,7 +153,10 @@ function Company({ id }) {
         </h1>
         <p className="text-sm text-muted-foreground">{data.company.domain}</p>
       </header>
-      <People people={data.people} />
+      <People
+        people={data.people}
+        latest={data.runs.find((r) => r.status === "complete" && r.mode !== "comparison")}
+      />
       <form
         className={card}
         onSubmit={(e) => {
@@ -272,6 +275,7 @@ function Company({ id }) {
             busy={busy}
             resume={(run) => execute(run.mode, run)}
             load={(id) => api("/runs/" + id + "/history")}
+            loadTrace={(id, step) => api("/runs/" + id + "/calls/" + step)}
           />
         ))}
       </section>
@@ -330,7 +334,11 @@ function Intelligence() {
     <>
       <SiteHeader counter={false} />
       <div className="mx-auto grid w-full max-w-5xl gap-5 px-4 py-6 md:px-6 md:py-10">
-        {localDiscovery && <p className="text-sm text-muted-foreground">Local testing · Discovery uses your configured provider keys.</p>}
+        {localDiscovery && (
+          <p className="text-sm text-muted-foreground">
+            Local testing · Discovery uses your configured provider keys.
+          </p>
+        )}
         {account?.isAdmin || localDiscovery ? (
           <Directory key={account?.id || "local"} />
         ) : (
