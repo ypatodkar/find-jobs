@@ -26,7 +26,7 @@ const { mergeJobs, packCompanies } = require("../scraper/pipeline");
 
 const ROOT = path.join(__dirname, "..");
 // The scrape itself rather than dist/api/all-jobs.json: the published file drops
-// headcount and domain, which no page reads but eligibility and the card both need.
+// headcount, which the eligibility check needs.
 const RESULTS = path.join(ROOT, "data", "results.json");
 // Shipped with the pages from web/public, so the browser fetches it beside them.
 const FEATURED = path.join(ROOT, "web", "public", "featured.json");

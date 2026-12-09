@@ -107,7 +107,18 @@ test("the all-jobs download leaves out server-only fields and empty values", () 
   const co = out.companies[row.c];
   assert.equal(co.n, "Acme");
   assert.equal(co.size, "51-200");
-  assert.equal("staffCount" in co || "domain" in co, false);
+  assert.equal("staffCount" in co, false);
+  assert.equal(co.domain, "acme.test");
+});
+
+test("a duplicate listing keeps a known company domain regardless of source order", () => {
+  const board = job({ source: "board" });
+  const ats = job({ domain: null });
+  for (const rows of [[board, ats], [ats, board]]) {
+    const out = allJobsPayload(scrape(rows));
+    assert.equal(out.jobs.length, 1);
+    assert.equal(out.companies[out.jobs[0].c].domain, "acme.test");
+  }
 });
 
 test("a job with no city keeps the field, so the location filter can still read it", () => {
