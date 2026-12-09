@@ -88,8 +88,58 @@ const server=http.createServer((req,res)=>{
   const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.woff2':'font/woff2'};
   res.writeHead(200,{'content-type':mime[path.extname(file)]||'application/octet-stream'});fs.createReadStream(file).pipe(res);
 });
+async function checkCompanySummary(browser, base, viewport) {
+  const page = await browser.newPage({viewport, reducedMotion:'reduce'});
+  const localDiscovery = viewport.width < 1000;
+  await page.route('**/api/auth/config', route => route.fulfill({json:{clientId:null, localDiscovery}}));
+  const fleetJobs = ['Senior Software Engineer', 'Senior Backend Software Engineer'].map((title, i) => ({
+    ...jobs[i], title, company:'Fleetworks', city:'San Francisco', remote:false, size:'11-50', stage:'Series A',
+    salaryMin:i ? 180000 : 160000, salaryMax:i ? 260000 : 240000, salary:i ? '$180k–$260k' : '$160k–$240k',
+  }));
+  await page.route('**/api/all-jobs.json', route => route.fulfill({json:{jobs:fleetJobs}}));
+  await page.goto(base + '/?view=grouped');
+  const header = page.getByRole('button', {name:'Fleetworks 2 roles', exact:true});
+  const card = page.locator('.cgroup').filter({has:header});
+  await header.waitFor();
+  if (localDiscovery) await card.getByRole('link', {name:'Enrich People'}).waitFor();
+  else await page.waitForFunction(() => document.querySelector('.cg-head[aria-expanded="true"]'));
+  assert.equal(await card.getByRole('link', {name:'Enrich People'}).count(), localDiscovery ? 1 : 0);
+  const summary = card.locator('.cg-summary');
+  if (await header.getAttribute('aria-expanded') === 'true') await header.click();
+  await page.evaluate(() => document.fonts.ready);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const layout = () => card.evaluate(el => {
+    const cardTop = el.getBoundingClientRect().top;
+    return ['.cg-name', '.cg-count', '.cg-facts', '.cg-cities'].map(selector => {
+      const rect = el.querySelector(selector).getBoundingClientRect();
+      return [rect.left, rect.top - cardTop, rect.width, rect.height];
+    });
+  });
+  const logo = await header.locator('.cg-logo, .cg-mono').boundingBox();
+  const name = await header.locator('.cg-name').boundingBox();
+  const details = await summary.boundingBox();
+  assert.equal(name.x, details.x, 'the name and details share a left edge');
+  assert.ok(Math.abs(name.y - logo.y) <= 2, 'the name starts at the top of the logo');
+  assert.ok(details.y >= name.y + name.height && details.y < logo.y + logo.height,
+    'the details start below the name and alongside the logo');
+  if (viewport.width >= 1000) {
+    assert.ok(details.height <= name.height + 1, 'all the example details fit on one desktop line');
+  }
+  const before = await layout();
+  await summary.click();
+  assert.equal(await header.getAttribute('aria-expanded'), 'true', 'the company facts open the roles');
+  await page.evaluate(() => window.scrollTo(0, 0));
+  assert.deepEqual(await layout(), before, 'the name, facts and cities stay in place on expansion');
+  assert.equal(await summary.locator('.cg-n').count(), 0, 'a single shared city needs no repeated role count');
+  assert.equal(await card.locator('.job').count(), 2);
+  await page.mouse.move(0, 0);
+  await card.screenshot({path:path.join(artifactDir, `company-expanded-${page.viewportSize().width}.png`)});
+  await summary.click();
+  assert.equal(await header.getAttribute('aria-expanded'), 'false', 'the company facts also collapse the roles');
+  await page.close();
+}
 async function checkPinnedCompany(page, header) {
-  const anchor = await header.evaluate(el => el.parentElement.getBoundingClientRect().top + scrollY);
+  const anchor = await header.evaluate(el => el.closest('.cgroup').getBoundingClientRect().top + scrollY);
   for (const depth of [1200, 800]) {
     await page.evaluate(y => window.scrollTo(0, y), anchor + depth);
     await page.waitForFunction(() => {
@@ -103,7 +153,7 @@ async function checkPinnedCompany(page, header) {
   await page.screenshot({path:path.join(artifactDir, `company-pinned-${page.viewportSize().width}.png`)});
   await header.click();
   assert.equal(await header.getAttribute('aria-expanded'), 'false', 'one click collapses the pinned company');
-  assert.equal(await header.evaluate(el => el.parentElement.querySelector('.cg-body')), null);
+  assert.equal(await header.evaluate(el => el.closest('.cgroup').querySelector('.cg-body')), null);
   const rect = await header.boundingBox();
   assert.ok(rect.y >= 0 && rect.y < page.viewportSize().height, 'the collapsed company stays in view');
   await header.press('Enter');
@@ -115,6 +165,9 @@ async function main(){
   let browser;
   try {
     browser=await chromium.launch({headless:true});
+    for (const viewport of [{width:1440,height:900},{width:390,height:844}]) {
+      await checkCompanySummary(browser, base, viewport);
+    }
     const page=await browser.newPage({viewport:{width:1440,height:900},reducedMotion:'reduce'});
     // The resume dropdown in the description pane: a resume's own button, and the one chosen.
     const pick=(name)=>page.locator('#detail-match .resume-picker').getByRole('button',{name,exact:true});
