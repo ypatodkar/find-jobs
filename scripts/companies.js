@@ -48,7 +48,7 @@ async function main() {
         const result = await fetchCompany({ ...atsEntry(co), ...candidate, key });
         if (!result.ok) { errors.push(result.reason); continue; }
         co.key = key; co.ats = candidate.ats; co.slug = candidate.slug; co.careersUrl = candidate.url;
-        recordSuccess(co, result, now);
+        recordSuccess(co, result, now, co.lastJobs, state.portfolio?.sites);
         break;
       }
       if (!co.lastSuccessAt) co.repairError = errors.join("; ") || "No supported careers board found";

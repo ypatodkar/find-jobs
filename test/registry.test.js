@@ -59,11 +59,11 @@ test("successful zero jobs closes listings while the company remains monitored",
 });
 
 test("a retained posting keeps its captured homepage until a successful ATS refresh", async () => {
-  for (const domain of ["acme.test", undefined]) {
+  for (const domain of ["https://acme.test", undefined]) {
     const state = seeded();
     const co = state.companies["ashby:acme"];
     // A successful observation captures the link. Older snapshots only have domain.
-    if (domain) recordSuccess(co, { jobs: [job()] }, initial);
+    if (domain) recordSuccess(co, { jobs: [job({ url: "https://acme.test/jobs/1" })] }, initial);
     observeCompany(state, job({ domain: "new-acme.test" }), { now, firmId: "vc" });
     assert.equal(co.meta.domain, "new-acme.test");
 
@@ -72,16 +72,30 @@ test("a retained posting keeps its captured homepage until a successful ATS refr
     assert.equal(failed.firms.vc.jobs[0].homepage, domain);
 
     const fresh = await refreshRegistry(state, () => {}, options({ fetchAll: async ([entry]) =>
-      new Map([[co.key, { ok: true, jobs: [job({ domain: entry.meta.domain })] }]]) }));
-    assert.equal(fresh.firms.vc.jobs[0].homepage, "new-acme.test");
+      new Map([[co.key, { ok: true, jobs: [job({ domain: entry.meta.domain, url: "https://new-acme.test/jobs/1" })] }]]) }));
+    assert.equal(fresh.firms.vc.jobs[0].homepage, "https://new-acme.test");
   }
 });
 
+test("an ATS-hosted posting needs an independent website-to-board match", () => {
+  const co = seeded().companies["ashby:acme"];
+  const posting = job({ domain: "https://acme.test/private?token=123" });
+  for (const [key, expected] of [[undefined, undefined], ["ashby:other", undefined], [co.key, "https://acme.test"]]) {
+    const sites = { "acme.test": { website: "acme.test", key } };
+    recordSuccess(co, { jobs: [posting] }, now, [], sites);
+    assert.equal(co.lastJobs[0].homepage, expected);
+  }
+  recordSuccess(co, { jobs: [job({ domain: "https://jobs.ashbyhq.com" })] }, now);
+  assert.equal(co.lastJobs[0].homepage, undefined);
+});
+
 test("successful VC discovery captures the homepage for a board-only posting", async () => {
-  const row = job({ source: "board", url: "https://acme.test/jobs/1" });
-  const result = await refreshRegistry(emptyState(), () => {}, options({ discoveryOnly: true,
+  const row = job({ source: "board", url: "https://acme.test/jobs/1", domain: "https://acme.test/private?token=123" });
+  const state = emptyState();
+  const result = await refreshRegistry(state, () => {}, options({ discoveryOnly: true,
     scrapeFirm: async () => ({ status: "ok", jobs: [row] }) }));
-  assert.equal(result.firms.vc.jobs[0].homepage, row.domain);
+  assert.equal(result.firms.vc.jobs[0].homepage, "https://acme.test");
+  assert.equal(state.boards.vc.jobs[0].homepage, "https://acme.test");
 });
 
 test("ATS timeout preserves last successful jobs, descriptions and verification time", async () => {

@@ -1,10 +1,11 @@
 const { BOARDS } = require("./boards");
 const { scrapeFirm } = require("./scraper");
-const { fetchAll, fetchCompany } = require("./ats");
+const { fetchAll, fetchCompany, detectAts } = require("./ats");
 const { dedupe, isBlockedCompany, companyCountry, inCountry, matchIndiaCity } = require("./match");
 const { resolveCareers } = require("./careers");
 const { DAY, DISCOVERY_INTERVAL, REPAIR_INTERVAL, due, ingestBoard, findCompany, atsEntry, compactBoardJobs } = require("./registry");
 const { INDIA_PORTFOLIOS, isIndianFirm } = require("./india");
+const { homepageOrigin } = require("./homepage");
 const { discoverPortfolios } = require("./portfolio");
 
 const { createHash } = require("node:crypto");
@@ -12,7 +13,7 @@ const { readFileSync } = require("node:fs");
 
 // Saved rows depend on local parsing and filtering as well as the upstream feed.
 const parserHash = createHash("sha256");
-for (const file of ["./ats", "./match", "./salary", "./boards", "./id", "./sponsorship", "../shared/description", "./registry-pipeline"]) {
+for (const file of ["./ats", "./match", "./salary", "./boards", "./id", "./sponsorship", "./homepage", "../shared/description", "./registry-pipeline"]) {
   parserHash.update(readFileSync(require.resolve(file))).update("\0");
 }
 const parserVersion = parserHash.digest("hex");
@@ -70,7 +71,20 @@ function payKey(job, identity) {
   return identity && JSON.stringify([identity, country, job.city]);
 }
 
-function recordSuccess(co, result, now, previousJobs = co.lastJobs) {
+// The ATS adapter gets the candidate domain from registry metadata. A successful
+// fetch alone does not bind that domain to this board. Accept an employer-hosted
+// posting, or a portfolio website whose careers page resolved to the fetched board.
+function atsHomepage(posting, board, sites) {
+  const origin = homepageOrigin(posting.domain);
+  if (!origin) return undefined;
+  const host = new URL(origin).hostname.replace(/^www\./, "");
+  const site = sites?.[host];
+  if (board && site?.key === board && homepageOrigin(site.website) === origin) return origin;
+  if (!/^https?:\/\//i.test(posting.url || "") || detectAts(posting.url)) return undefined;
+  return homepageOrigin(posting.url) === origin ? origin : undefined;
+}
+
+function recordSuccess(co, result, now, previousJobs = co.lastJobs, sites) {
   const byId = new Map(), byUrl = new Map();
   const owners = new Map(), ambiguous = new Set(co.ambiguousPayUrls || []);
   const currentUrls = new Set();
@@ -97,7 +111,7 @@ function recordSuccess(co, result, now, previousJobs = co.lastJobs) {
   // has disappeared. Keep this history only for URLs that are still listed.
   co.ambiguousPayUrls = [...ambiguous].filter((url) => currentUrls.has(url));
   co.lastJobs = result.jobs.map((posting) => {
-    const job = { ...posting, homepage: posting.domain || undefined };
+    const job = { ...posting, homepage: atsHomepage(posting, co.key, sites) };
     if (job.salary || job.salaryMin || job.salaryMax) return job;
     const url = payKey(job, job.url);
     const old = byId.get(payKey(job, stablePostingId(job))) ||
@@ -161,7 +175,7 @@ async function refreshRegistry(state, onEvent = () => {}, options = {}) {
     const result = observed.get(id), prior = state.boards[id];
     if (result.status === "ok" && Array.isArray(result.jobs)) {
       ingestBoard(state, id, result, now, `https://${boards[id].host}`);
-      const jobs = result.jobs.map((job) => ({ ...job, homepage: job.domain || undefined }));
+      const jobs = result.jobs.map((job) => ({ ...job, homepage: homepageOrigin(job.domain) || undefined }));
       state.boards[id] = { ...result, jobs, lastAttemptAt: now, lastDiscoveryAt: now, lastSuccessAt: now };
       discovery.succeeded++;
     } else {
@@ -221,7 +235,7 @@ async function refreshRegistry(state, onEvent = () => {}, options = {}) {
       if (result?.ok && result.notModified && result.etag && result.etag === co.atsCache?.etag && result.cacheVersion === co.atsCache.version) {
         markVerified(co, now);
         unchanged++;
-      } else if (result?.ok && Array.isArray(result.jobs)) recordSuccess(co, result, now, [...(fallback.get(co.id) || []), ...co.lastJobs]);
+      } else if (result?.ok && Array.isArray(result.jobs)) recordSuccess(co, result, now, [...(fallback.get(co.id) || []), ...co.lastJobs], state.portfolio?.sites);
       else {
         co.consecutiveFailures = (co.consecutiveFailures || 0) + 1;
         co.lastError = result?.reason || "No valid ATS response";
@@ -261,7 +275,7 @@ async function refreshRegistry(state, onEvent = () => {}, options = {}) {
           }
           co.boardHistory = [...(co.boardHistory || []), ...(co.key ? [{ key: co.key, changedAt: now }] : [])];
           co.ats = candidate.ats; co.slug = candidate.slug; co.key = key; co.careersUrl = candidate.url;
-          recordSuccess(co, result, now);
+          recordSuccess(co, result, now, co.lastJobs, state.portfolio?.sites);
           repair.resolved++;
           co.repairError = null;
           return;
