@@ -87,6 +87,40 @@ const server=http.createServer((req,res)=>{
   const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.woff2':'font/woff2'};
   res.writeHead(200,{'content-type':mime[path.extname(file)]||'application/octet-stream'});fs.createReadStream(file).pipe(res);
 });
+async function checkCompanySummary(browser, base, viewport) {
+  const page = await browser.newPage({viewport, reducedMotion:'reduce'});
+  const fleetJobs = ['Senior Software Engineer', 'Senior Backend Software Engineer'].map((title, i) => ({
+    ...jobs[i], title, company:'Fleetworks', city:'San Francisco', remote:false, size:'11-50', stage:'Series A',
+    salaryMin:i ? 180000 : 160000, salaryMax:i ? 260000 : 240000, salary:i ? '$180k–$260k' : '$160k–$240k',
+  }));
+  await page.route('**/api/all-jobs.json', route => route.fulfill({json:{jobs:fleetJobs}}));
+  await page.goto(base + '/?view=grouped');
+  const header = page.getByRole('button', {name:'Fleetworks 2 roles', exact:true});
+  const card = header.locator('..');
+  const summary = card.locator('.cg-summary');
+  if (await header.getAttribute('aria-expanded') === 'true') await header.click();
+  await page.evaluate(() => document.fonts.ready);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const layout = () => card.evaluate(el => {
+    const cardTop = el.getBoundingClientRect().top;
+    return ['.cg-name', '.cg-count', '.cg-facts', '.cg-cities'].map(selector => {
+      const rect = el.querySelector(selector).getBoundingClientRect();
+      return [rect.left, rect.top - cardTop, rect.width, rect.height];
+    });
+  });
+  const before = await layout();
+  await summary.click();
+  assert.equal(await header.getAttribute('aria-expanded'), 'true', 'the company facts open the roles');
+  await page.evaluate(() => window.scrollTo(0, 0));
+  assert.deepEqual(await layout(), before, 'the name, facts and cities stay in place on expansion');
+  assert.equal(await summary.locator('.cg-n').count(), 0, 'a single shared city needs no repeated role count');
+  assert.equal(await card.locator('.job').count(), 2);
+  await page.mouse.move(0, 0);
+  await card.screenshot({path:path.join(artifactDir, `company-expanded-${page.viewportSize().width}.png`)});
+  await summary.click();
+  assert.equal(await header.getAttribute('aria-expanded'), 'false', 'the company facts also collapse the roles');
+  await page.close();
+}
 async function checkPinnedCompany(page, header) {
   const anchor = await header.evaluate(el => el.parentElement.getBoundingClientRect().top + scrollY);
   for (const depth of [1200, 800]) {
@@ -659,6 +693,7 @@ async function main(){
     await firstSelected('the Companies tab selects the first role of the first company');
     assert.equal(await page.locator('.cgroup').first().evaluate(el=>el.classList.contains('is-open')),true,'the first company opens by itself');
     assert.equal(await page.locator('.cgroup.is-open').count(),1);
+    await checkCompanySummary(browser, base, page.viewportSize());
     const bigCo=page.locator('.cg-head[data-company="Engineering Company"]');
     assert.ok((await bigCo.textContent()).includes('138 roles'));
     // Companies on the same day are shuffled per visit, so it may be the one already open.
@@ -786,6 +821,7 @@ async function main(){
     // Companies keep their expanded roles and tab navigation when the sheet closes.
     await mobile.goto(base+'/?q=Software');await mobile.locator('.job').first().waitFor();
     await mobile.locator('#view-grouped').click();
+    await checkCompanySummary(browser, base, mobile.viewportSize());
     const company=mobile.locator('.cg-head[data-company="Engineering Company"]');
     await company.click();
     await checkPinnedCompany(mobile, company);
