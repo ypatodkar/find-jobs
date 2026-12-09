@@ -74,7 +74,7 @@ function payKey(job, identity) {
 // The ATS adapter gets the candidate domain from registry metadata. A successful
 // fetch alone does not bind that domain to this board. Accept an employer-hosted
 // posting, or a portfolio website whose careers page resolved to the fetched board.
-function atsHomepage(posting, board, sites) {
+function postingHomepage(posting, board, sites) {
   const origin = homepageOrigin(posting.domain);
   if (!origin) return undefined;
   const host = new URL(origin).hostname.replace(/^www\./, "");
@@ -111,7 +111,7 @@ function recordSuccess(co, result, now, previousJobs = co.lastJobs, sites) {
   // has disappeared. Keep this history only for URLs that are still listed.
   co.ambiguousPayUrls = [...ambiguous].filter((url) => currentUrls.has(url));
   co.lastJobs = result.jobs.map((posting) => {
-    const job = { ...posting, homepage: atsHomepage(posting, co.key, sites) };
+    const job = { ...posting, homepage: postingHomepage(posting, co.key, sites) };
     if (job.salary || job.salaryMin || job.salaryMax) return job;
     const url = payKey(job, job.url);
     const old = byId.get(payKey(job, stablePostingId(job))) ||
@@ -175,7 +175,7 @@ async function refreshRegistry(state, onEvent = () => {}, options = {}) {
     const result = observed.get(id), prior = state.boards[id];
     if (result.status === "ok" && Array.isArray(result.jobs)) {
       ingestBoard(state, id, result, now, `https://${boards[id].host}`);
-      const jobs = result.jobs.map((job) => ({ ...job, homepage: homepageOrigin(job.domain) || undefined }));
+      const jobs = result.jobs.map((job) => ({ ...job, homepage: postingHomepage(job) }));
       state.boards[id] = { ...result, jobs, lastAttemptAt: now, lastDiscoveryAt: now, lastSuccessAt: now };
       discovery.succeeded++;
     } else {

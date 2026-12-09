@@ -98,6 +98,20 @@ test("successful VC discovery captures the homepage for a board-only posting", a
   assert.equal(state.boards.vc.jobs[0].homepage, "https://acme.test");
 });
 
+test("a failed first ATS fetch keeps the discovery posting without its unsupported homepage", async () => {
+  const row = job({ source: "board", domain: "unrelated.test" });
+  const state = emptyState();
+  const result = await refreshRegistry(state, () => {}, options({
+    scrapeFirm: async () => ({ status: "ok", jobs: [row] }),
+    fetchAll: async () => new Map([["ashby:acme", { ok: false, reason: "timeout" }]]),
+  }));
+  const [posting] = result.firms.vc.jobs;
+  assert.equal(posting.job_id, row.job_id);
+  assert.equal(posting.stale, true);
+  assert.equal(posting.homepage, undefined);
+  assert.equal(state.boards.vc.jobs[0].homepage, undefined);
+});
+
 test("ATS timeout preserves last successful jobs, descriptions and verification time", async () => {
   const state = seeded();
   const result = await refreshRegistry(state, () => {}, options({ fetchAll: async () => new Map([["ashby:acme", { ok: false, reason: "timeout", jobs: [] }]]) }));
