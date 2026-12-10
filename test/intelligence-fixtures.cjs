@@ -184,5 +184,27 @@ module.exports = async function discoveryFixtures(pool) {
     await work;
   }
   assert.equal((await store.history(firstRun.id))[0].cost, reserve);
+  const { workspace } = require("../aws/lambda/intelligence/workspace.cjs");
+  const previousRequests = requests.length;
+  const overview = await workspace(pool, [company], store);
+  const normalSummary = overview.runs.find((r) => r.id === normal.id);
+  assert.equal(normalSummary.retrieved, 1);
+  assert.equal(normalSummary.extracted, 1);
+  assert.equal(normalSummary.saved, 1);
+  assert.equal(normalSummary.accepted, 1);
+  assert.equal(normalSummary.rejected, 0);
+  assert.equal(overview.people[0].verification, "Verified");
+  assert.equal(overview.people[0].id, originalId);
+  assert.ok(overview.people[0].lastSeen);
+  assert.ok(overview.activity.some((r) => r.hits > 0));
+  assert.equal(overview.runs.find((r) => r.id === pilot.id).saved, 0);
+  // Historical fixtures keep their retrievals even when candidate-level logging is absent.
+  await pool.query("UPDATE intelligence_calls SET trace=NULL WHERE run_id=$1", [normal.id]);
+  const legacy = (await workspace(pool, [company], store)).runs.find((r) => r.id === normal.id);
+  assert.equal(legacy.retrieved, 1);
+  assert.equal(legacy.extracted, null);
+  assert.equal(legacy.accepted, null);
+  assert.equal(legacy.rejected, null);
+  assert.equal(requests.length, previousRequests);
   await assert.rejects(start({ id: normal.id, people: 1 }), /already in use/);
 };

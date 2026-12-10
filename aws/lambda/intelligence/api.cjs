@@ -1,3 +1,4 @@
+const { workspace } = require("./workspace.cjs");
 const { createIntelligenceStore } = require("./store.cjs");
 const { createDirectory } = require("./registry.cjs");
 const { roles, normalize, error } = require("./domain.cjs");
@@ -5,6 +6,16 @@ function createIntelligenceApi(db, env) {
   const directory = createDirectory(env);
   return async (method, path, query, body) => {
     const store = createIntelligenceStore(db(), env);
+    if (method === "GET" && path === "/workspace")
+      return { ...(await workspace(db(), await directory(), store)), roles };
+    const profile = path.match(/^\/people\/([a-f0-9-]{36})$/i);
+    if (method === "GET" && profile) {
+      const person = (
+        await db().query("SELECT profile FROM intelligence_people WHERE id::text=$1", [profile[1]])
+      ).rows[0];
+      if (!person) throw error(404, "Person not found.");
+      return person.profile;
+    }
     if (method === "PUT" && path === "/settings") return store.settings(body);
     if (method === "GET" && path === "/companies") {
       const name = normalize(query.get("name")),

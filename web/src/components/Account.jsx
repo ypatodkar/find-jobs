@@ -94,6 +94,7 @@ export function AccountSlot() {
           <p className="account-note px-2 pb-2 text-xs leading-relaxed text-muted-foreground">
             Your resumes, scores, saved jobs, opened jobs and saved filters are kept on this account.
           </p>
+          {account.isAdmin && <DropdownMenuItem asChild><a href="intelligence.html">Company Intelligence</a></DropdownMenuItem>}
           <DropdownMenuSeparator />
           <DropdownMenuItem className="account-signout" id="account-signout" onSelect={signOut}>
             <LogOutIcon aria-hidden="true" />Sign out

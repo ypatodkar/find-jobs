@@ -8,6 +8,8 @@ function project(state) {
     id: c.id,
     name: c.company,
     domain: c.meta?.domain || null,
+    size: c.meta?.size || null,
+    staffCount: c.meta?.staffCount ?? null,
   }));
 }
 // Some board-only listings precede their registry entry. Give each distinct

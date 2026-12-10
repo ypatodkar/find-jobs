@@ -27,6 +27,10 @@ async function main() {
         runs = [],
         paid = 0,
         reads = 0;
+      let finishStep;
+      const heldStep = new Promise((resolve) => {
+        finishStep = resolve;
+      });
       const errors = [];
       page.on("pageerror", (e) => errors.push(e.message));
       await page.route("**/*", async (route) => {
@@ -38,7 +42,7 @@ async function main() {
         if (p === "/api/auth/config") return json({ clientId: null });
         if (p === "/api/auth/me") return json({ account: { id: "fixture", name: "Owner", isAdmin: admin } });
         if (p === "/api/sync") return json({});
-        if (p === "/api/all-jobs.json")
+        if (p === "/api/all-jobs.json" || p === "/api/in/all-jobs.json")
           return json({
             jobs: [
               {
@@ -55,6 +59,28 @@ async function main() {
             ],
           });
         if (p === "/api/admin/intelligence/companies") return json({ companies: [company] });
+        if (p === "/api/admin/intelligence/workspace") {
+          reads++;
+          return json({
+            companies: [
+              company,
+              ...Array.from({ length: 34 }, (_, i) => ({ id: "other-" + i, name: "Other Company " + i })),
+            ],
+            people: people.map((p) => ({ ...p, companyId: company.id, verification: "Verified" })),
+            runs: runs.map((r) => ({
+              ...r,
+              companyId: company.id,
+              updated: r.started,
+              members: people.map((p) => p.id),
+              cost: 0,
+              providers: ["openai"],
+            })),
+            activity: [],
+            budgets,
+            roles,
+          });
+        }
+        if (p.endsWith("/people/p1")) return json(profile);
         if (p === "/api/admin/intelligence/dashboard") {
           reads++;
           return json({ company, people, runs, budgets, roles, usage: [] });
@@ -98,6 +124,7 @@ async function main() {
           });
         if (p.endsWith("/step")) {
           paid++;
+          await heldStep;
           people = [profile];
           runs[0] = { ...runs[0], status: "complete", phase: "done", version: 1, found: 1 };
           return json(runs[0]);
@@ -123,25 +150,67 @@ async function main() {
       const link = page.getByRole("link", { name: "Enrich People" }).first();
       await link.waitFor();
       await link.click();
-      await page.getByText("No people discovered yet.", { exact: false }).waitFor();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByRole("heading", { name: "Fixture Studio" }).waitFor();
+      await dialog.getByRole("tab", { name: /Positions/ }).click();
+      await dialog.getByRole("link", { name: "Platform engineer" }).waitFor();
       assert.equal(paid, 0);
+      await dialog.getByRole("button", { name: "Discover People" }).click();
       assert.equal(await page.getByLabel("Maximum searches").inputValue(), "3");
       assert.equal(await page.getByLabel("Maximum people").inputValue(), "20");
       await page.getByLabel("CTO", { exact: true }).check();
       await page.getByLabel("Maximum searches").fill("2");
       await page.getByLabel("Maximum people").fill("8");
-      await page.getByRole("button", { name: "Enrich People" }).click();
-      await page.getByText("Mira Sample", { exact: true }).waitFor();
-      assert.equal(paid, 2);
-      await page.getByLabel("Position", { exact: true }).fill("designer");
-      await page.getByText("No people match these filters.").waitFor();
-      await page.reload();
-      await page.getByText("Mira Sample", { exact: true }).waitFor();
-      assert.equal(paid, 2);
-      await page.getByRole("button", { name: /Discovery ·/ }).click();
+      await page.getByRole("button", { name: "Start discovery" }).click();
+      await dialog.getByText("Planning queries", { exact: true }).waitFor();
+      assert.ok(await dialog.getByRole("button", { name: "Discover People" }).isDisabled());
+      await dialog.getByRole("button", { name: "Close", exact: true }).click();
+      const nav = page.getByRole("navigation", { name: "Intelligence workspace" });
+      await nav.getByRole("link", { name: "Run History" }).click();
+      await page.getByRole("button", { name: "Fixture Studio", exact: true }).click();
+      assert.ok(await dialog.getByRole("button", { name: "Resume" }).isDisabled());
+      finishStep();
+      await dialog.getByText("complete", { exact: true }).waitFor();
+      await page.keyboard.press("Escape");
+      await nav.getByRole("link", { name: "Companies", exact: true }).click();
+      await page.getByRole("button", { name: "Fixture Studio", exact: true }).click();
+      await dialog.getByRole("tab", { name: /People 1/ }).click();
+      await dialog.getByRole("button", { name: "Mira Sample" }).click();
+      await dialog.getByText("Employment evidence").waitFor();
+      await dialog.getByRole("button", { name: "Close", exact: true }).click();
+      await dialog.getByRole("button", { name: "Close", exact: true }).click();
+      const search = page.getByRole("searchbox", { name: "Search Companies" });
+      await search.fill("Other Company");
+      await page.getByRole("button", { name: "Company / website" }).click();
+      assert.equal(
+        await page.getByRole("columnheader", { name: "Company / website" }).getAttribute("aria-sort"),
+        "descending",
+      );
+      await page.getByRole("button", { name: "Next page" }).click();
+      const before = page.url();
+      await page.getByRole("button", { name: "Open", exact: true }).first().click();
+      await page.keyboard.press("Escape");
+      assert.equal(await search.inputValue(), "Other Company");
+      assert.equal(new URL(page.url()).searchParams.get("page"), "2");
+      await page.goto(before);
+
+      await nav.getByRole("link", { name: "People", exact: true }).click();
+      await page.getByRole("button", { name: "Filters", exact: true }).click();
+      await page.getByLabel("Verified", { exact: true }).check();
+      await page.keyboard.press("Escape");
+      await page.getByRole("button", { name: "Mira Sample" }).waitFor();
+      await nav.getByRole("link", { name: "Run History" }).click();
+      await page.getByRole("button", { name: "Fixture Studio", exact: true }).click();
       await page.getByRole("button", { name: "View call trace" }).click();
       await page.getByText("Validation decisions and reasons", { exact: true }).click();
       await page.getByText("Profile heading and employment history agree.", { exact: false }).waitFor();
+      await page.keyboard.press("Escape");
+      for (const view of ["Usage", "Settings", "Overview"]) {
+        await nav.getByRole("link", { name: view, exact: true }).click();
+        await page.getByRole("heading", { name: view, exact: true }).waitFor();
+      }
+      await page.getByRole("button", { name: /Registry companies/ }).click();
+      assert.equal(new URL(page.url()).searchParams.get("registry"), "1");
       assert.equal(paid, 2);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       assert.deepEqual(errors, []);

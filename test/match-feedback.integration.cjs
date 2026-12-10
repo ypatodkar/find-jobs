@@ -157,6 +157,10 @@ async function main() {
     }, context);
     try {
       assert.deepEqual(JSON.parse((await invoke('/api/auth/config')).body), { clientId: 'test-client' });
+      for(const path of ['/api/admin/intelligence/workspace','/api/admin/intelligence/people/00000000-0000-0000-0000-000000000000']){
+        assert.equal((await invoke(path,'GET',undefined,null)).statusCode,401);
+        assert.equal((await invoke(path,'GET',undefined,'fj_session=other-feedback-test-session-token')).statusCode,403);
+      }
       assert.equal((await invoke('/api/admin/intelligence/companies', 'GET', undefined, null)).statusCode, 401);
       assert.equal((await invoke('/api/admin/intelligence/companies', 'GET', undefined, 'fj_session=other-feedback-test-session-token')).statusCode, 403);
       assert.equal((await invoke('/api/resumes', 'GET', undefined, null)).statusCode, 401);

@@ -1,355 +1,328 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Activity,
+  ArrowLeft,
+  Building2,
+  ChartNoAxesCombined,
+  ChevronRight,
+  Compass,
+  History,
+  LayoutDashboard,
+  LockKeyhole,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Settings2,
+  Users,
+} from "lucide-react";
 import { mount } from "./boot.jsx";
-import { call, json, useAuth } from "./lib/auth.js";
+import { useAuth } from "./lib/auth.js";
+import { loadJobs } from "./lib/jobs.js";
 import SiteHeader from "./components/SiteHeader.jsx";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { card, heading, label, money, People, RunLog } from "./components/DiscoveryResults.jsx";
+import { AccountSlot } from "./components/Account.jsx";
+import { ThemeToggle } from "./components/HeaderExtras.jsx";
+import { api, changeURL, indexWorkspace, monthUTC, parseRoute, sections } from "./intelligence/model.js";
+import { Companies, PeopleTable, Runs } from "./intelligence/Directories.jsx";
+import { Details } from "./intelligence/Details.jsx";
+import { monthly, Overview, Usage } from "./intelligence/Insights.jsx";
+import { Spending } from "./intelligence/Controls.jsx";
+import "./styles/intelligence.css";
 
-const api = (path, method, body) =>
-  call("/admin/intelligence" + path, method ? json(method, body) : undefined);
-const query = new URLSearchParams(location.search);
-const initial = { roles: [], custom: "", location: "", searches: 3, people: 20, fresh: false };
-const budgetLabels = {
-  exa: "Exa / month",
-  openai: "OpenAI / month",
-  jev: "Jev / month",
-  run: "Combined / discovery run",
+const icons = {
+  overview: LayoutDashboard,
+  companies: Building2,
+  people: Users,
+  runs: History,
+  usage: ChartNoAxesCombined,
+  settings: Settings2,
+};
+const stages = {
+  plan: "Planning queries",
+  search: "Retrieving sources",
+  extract: "Extracting candidates",
+  score: "Classifying candidates",
+  done: "Complete",
 };
 
-function Spending({ data, onSave, busy }) {
-  const [values, setValues] = useState(data.budgets);
-  const [message, setMessage] = useState("");
-  async function save(event) {
-    event.preventDefault();
-    setMessage("");
-    try {
-      await onSave(Object.fromEntries(Object.entries(values).map(([k, v]) => [k, Number(v)])));
-      setMessage("Limits saved.");
-    } catch (e) {
-      setMessage(e.message);
-    }
-  }
-  return (
-    <details className={card}>
-      <summary className="cursor-pointer font-semibold">Spending limits</summary>
-      <form onSubmit={save} className="space-y-3">
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {Object.entries(budgetLabels).map(([k, title]) => (
-            <label key={k} className={label}>
-              {title} (USD)
-              <Input
-                required
-                type="number"
-                min="0"
-                max="10000"
-                step="0.000001"
-                value={values[k]}
-                onChange={(e) => setValues({ ...values, [k]: e.target.value })}
-              />
-              {k !== "run" && (
-                <span className="text-xs font-normal text-muted-foreground">
-                  {money(data.usage.find((u) => u.provider === k)?.cost || 0)} used this month (UTC)
-                </span>
-              )}
-            </label>
-          ))}
-        </div>
-        <Button size="sm" variant="outline" disabled={busy}>
-          Save limits
-        </Button>{" "}
-        <span role="status">{message}</span>
-      </form>
-    </details>
-  );
-}
-function Company({ id }) {
-  const [data, setData] = useState(null),
-    [form, setForm] = useState(initial),
+function Workspace({ local }) {
+  const [{ q, section }, setRoute] = useState(parseRoute),
+    [raw, setRaw] = useState(null),
     [error, setError] = useState(""),
-    [progress, setProgress] = useState("");
+    [collapsed, collapse] = useState(() => localStorage.getItem("intelligence-rail") === "closed");
+  const [jobData, setJobs] = useState({ jobs: [], complete: false }),
+    [jobsMessage, jobStatus] = useState("Loading open positions…");
   const [busy, setBusy] = useState(false),
-    locked = useRef(false),
-    alive = useRef(false);
-  const load = () => api("/dashboard?company=" + encodeURIComponent(id));
-  async function refresh() {
-    const next = await load();
-    if (alive.current) setData(next);
-  }
+    [progress, setProgress] = useState(null);
+  const alive = useRef(true),
+    lock = useRef(false),
+    views = useRef({}),
+    serial = useRef(0);
+  const refresh = useCallback(async () => {
+    const n = ++serial.current;
+    try {
+      const next = await api("/workspace");
+      if (alive.current && n === serial.current) {
+        setRaw(next);
+        setError("");
+      }
+    } catch (e) {
+      if (alive.current && n === serial.current) setError(e.message);
+    }
+  }, []);
   useEffect(() => {
-    let active = true;
     alive.current = true;
-    load()
-      .then((d) => active && setData(d))
-      .catch((e) => active && setError(e.message));
+    refresh();
+    const pop = () => setRoute(parseRoute());
+    window.addEventListener("popstate", pop);
+    return () => {
+      alive.current = false;
+      window.removeEventListener("popstate", pop);
+    };
+  }, [refresh]);
+  const [needJobs, setNeedJobs] = useState(section === "companies");
+  useEffect(() => {
+    if (section === "companies") setNeedJobs(true);
+  }, [section]);
+  useEffect(() => {
+    if (!needJobs) return;
+    let active = true;
+    Promise.allSettled([loadJobs(), loadJobs("api/in/all-jobs.json")]).then((res) => {
+      if (!active) return;
+      const ok = res.filter((x) => x.status === "fulfilled");
+      setJobs({ jobs: ok.flatMap((x) => x.value), complete: ok.length === 2 });
+      jobStatus(
+        ok.length === 2
+          ? ""
+          : ok.length
+            ? "Some position listings could not be loaded."
+            : "Position listings are unavailable.",
+      );
+    });
     return () => {
       active = false;
-      alive.current = false;
     };
-  }, [id]);
-  function change(k, v) {
-    setForm((f) => ({ ...f, [k]: v }));
+  }, [needJobs]);
+  const data = useMemo(() => raw && indexWorkspace(raw, jobData), [raw, jobData]);
+  function route(next, replace = false) {
+    if (next.toString() === location.search.slice(1)) return;
+    history[replace ? "replaceState" : "pushState"](
+      null,
+      "",
+      location.pathname + (next.size ? "?" + next : ""),
+    );
+    setRoute(parseRoute());
   }
-  async function execute(mode, existing) {
-    if (locked.current) return;
-    locked.current = true;
-    setBusy(true);
-    setError("");
-    setProgress("Starting…");
-    try {
-      let run =
-        existing ||
-        (await api("/runs", "POST", {
-          ...form,
-          company: id,
-          mode,
-          id: crypto.randomUUID(),
-          people: Number(form.people),
-          searches: Number(form.searches),
-          custom: form.custom
-            .split(",")
-            .map((x) => x.trim())
-            .filter(Boolean),
-        }));
-      while (alive.current && ["ready", "working"].includes(run.status)) {
-        setProgress(
-          {
-            plan: "Planning the search",
-            extract: "Reading the evidence",
-            search: "Searching " + data.company.name,
-            score: "Classifying people",
-          }[run.phase] + "…",
-        );
-        if (run.status === "working") await new Promise((r) => setTimeout(r, 1500));
-        if (!alive.current) break;
-        run = await api("/runs/" + run.id + "/step", "POST", { version: run.version });
-      }
-      setProgress(
-        run.error ||
-          (run.mode === "comparison"
-            ? "Comparison finished."
-            : "Discovery finished. " + run.found + " people in this run."),
-      );
-    } catch (e) {
-      setError(e.message);
-      setProgress("");
-    } finally {
-      try {
-        if (alive.current) await refresh();
-      } catch (e) {
-        setError(e.message);
-      }
-      locked.current = false;
-      setBusy(false);
-    }
+  function update(patch, replace) {
+    route(changeURL(new URLSearchParams(location.search), patch), replace);
   }
-  if (!data) return <p role="status">{error || "Loading company…"}</p>;
-  return (
-    <>
-      <header className="space-y-1">
-        <p className="text-sm text-muted-foreground">Company intelligence</p>
-        <h1 id="content" className="text-3xl font-semibold tracking-tight">
-          {data.company.name}
-        </h1>
-        <p className="text-sm text-muted-foreground">{data.company.domain}</p>
-      </header>
-      <People
-        people={data.people}
-        latest={data.runs.find((r) => r.status === "complete" && r.mode !== "comparison")}
-      />
-      <form
-        className={card}
-        onSubmit={(e) => {
-          e.preventDefault();
-          execute(e.nativeEvent.submitter?.value === "comparison" ? "comparison" : "discovery");
-        }}
-      >
-        <h2 className={heading}>Discover people</h2>
-        <fieldset disabled={busy} className="space-y-4">
-          <legend className="mb-2 text-sm font-medium">Roles</legend>
-          <div className="flex flex-wrap gap-2">
-            {data.roles.map((r) => (
-              <label
-                key={r}
-                className="inline-flex cursor-pointer items-center gap-2 rounded-md border px-2.5 py-1.5 text-sm has-checked:bg-muted"
-              >
-                <input
-                  type="checkbox"
-                  checked={form.roles.includes(r)}
-                  onChange={(e) =>
-                    change("roles", e.target.checked ? [...form.roles, r] : form.roles.filter((x) => x !== r))
-                  }
-                />
-                {r}
-              </label>
-            ))}
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className={label}>
-              Custom titles
-              <Input
-                value={form.custom}
-                placeholder="Separate titles with commas"
-                onChange={(e) => change("custom", e.target.value)}
-              />
-            </label>
-            <label className={label}>
-              Location
-              <Input
-                value={form.location}
-                maxLength={160}
-                placeholder="Any location"
-                onChange={(e) => change("location", e.target.value)}
-              />
-            </label>
-            <label className={label}>
-              Maximum searches
-              <Input
-                type="number"
-                required
-                min="1"
-                max="12"
-                value={form.searches}
-                onChange={(e) => change("searches", e.target.value)}
-              />
-            </label>
-            <label className={label}>
-              Maximum people
-              <Input
-                type="number"
-                required
-                min="1"
-                max="100"
-                value={form.people}
-                onChange={(e) => change("people", e.target.value)}
-              />
-            </label>
-          </div>
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={form.fresh} onChange={(e) => change("fresh", e.target.checked)} />
-            Run fresh searches, bypassing the 30-day cache
-          </label>
-          <div className="flex flex-wrap items-center gap-3">
-            <Button value="discovery" type="submit" disabled={!form.roles.length && !form.custom.trim()}>
-              Enrich People
-            </Button>
-            <span className="text-sm text-muted-foreground">
-              {money(Math.round(data.budgets.run * 1e6))} run limit
-            </span>
-          </div>
-          <details>
-            <summary className="cursor-pointer text-sm font-medium">Compare search modes</summary>
-            <p className="my-2 text-sm text-muted-foreground">
-              Run one fresh standard search and one fresh Deep Search with the same query. Results stay in run
-              history. The comparison has a separate $1 cap and uses the monthly provider budgets.
-            </p>
-            <Button
-              type="submit"
-              value="comparison"
-              variant="outline"
-              size="sm"
-              disabled={Number(form.searches) < 2 || (!form.roles.length && !form.custom.trim())}
-            >
-              Run comparison
-            </Button>
-          </details>
-        </fieldset>
-        {progress && <p role="status">{progress}</p>}
-        {error && <p role="alert">{error}</p>}
-      </form>
-      <Spending
-        data={data}
-        busy={busy}
-        onSave={async (v) => {
-          await api("/settings", "PUT", v);
-          await refresh();
-        }}
-      />
-      <section className={card}>
-        <h2 className={heading}>Run history</h2>
-        {!data.runs.length && <p className="text-sm text-muted-foreground">No discovery runs yet.</p>}
-        {data.runs.map((r) => (
-          <RunLog
-            key={r.id + "-" + r.version + "-" + r.status}
-            run={r}
-            busy={busy}
-            resume={(run) => execute(run.mode, run)}
-            load={(id) => api("/runs/" + id + "/history")}
-            loadTrace={(id, step) => api("/runs/" + id + "/calls/" + step)}
-          />
-        ))}
-      </section>
-    </>
-  );
-}
-function Directory() {
-  const [matches, setMatches] = useState(null),
-    [error, setError] = useState("");
-  const [id, setId] = useState(query.get("company"));
+  function go(view, patch) {
+    views.current[section] = changeURL(q, {
+      company: null,
+      tab: null,
+      person: null,
+      run: null,
+      name: null,
+      domain: null,
+    });
+    route(changeURL(patch ? null : views.current[view], { view, ...patch }));
+  }
+  const entryName = q.get("name"),
+    entryDomain = q.get("domain");
   useEffect(() => {
-    if (id) return;
+    if (!entryName) return;
     let active = true;
-    api(
-      "/companies?" +
-        new URLSearchParams({ name: query.get("name") || "", domain: query.get("domain") || "" }),
-    )
+    api("/companies?" + new URLSearchParams({ name: entryName, domain: entryDomain || "" }))
       .then(({ companies }) => {
         if (!active) return;
-        if (companies.length === 1) setId(companies[0].id);
-        else setMatches(companies);
+        const single = companies.length === 1 ? companies[0] : null;
+        update(
+          { view: "companies", company: single?.id, q: single ? null : entryName, name: null, domain: null },
+          true,
+        );
       })
       .catch((e) => active && setError(e.message));
     return () => {
       active = false;
     };
-  }, [id]);
-  if (id) return <Company key={id} id={id} />;
+  }, [entryName, entryDomain]);
+  async function execute(c, mode, form, existing) {
+    if (lock.current || !c) return;
+    lock.current = true;
+    setBusy(true);
+    const notice = (message, id, failed = false) => {
+      if (alive.current) setProgress({ company: c.name, companyId: c.id, message, id, failed });
+    };
+    notice("Starting discovery…", existing?.id);
+    try {
+      let r =
+        existing || (await api("/runs", "POST", { ...form, company: c.id, mode, id: crypto.randomUUID() }));
+      if (!existing && alive.current) await refresh();
+      while (alive.current && ["ready", "working"].includes(r.status)) {
+        notice(stages[r.phase] || r.phase, r.id);
+        if (r.status === "working") await new Promise((resolve) => setTimeout(resolve, 1500));
+        if (!alive.current) break;
+        r = await api("/runs/" + r.id + "/step", "POST", { version: r.version });
+      }
+      notice(r.error || "Complete · " + r.found + " people", r.id, !!r.error);
+    } catch (e) {
+      notice(e.message, existing?.id, true);
+    } finally {
+      if (alive.current) {
+        await refresh();
+        setBusy(false);
+      }
+      lock.current = false;
+    }
+  }
+  const nav = (view) => {
+    const Icon = icons[view];
+    return (
+      <a
+        key={view}
+        href={"?view=" + view}
+        aria-label={sections[view]}
+        title={sections[view]}
+        aria-current={section === view ? "page" : undefined}
+        onClick={(e) => {
+          if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
+            e.preventDefault();
+            go(view);
+          }
+        }}
+      >
+        <Icon />
+        <span>{sections[view]}</span>
+      </a>
+    );
+  };
   return (
-    <section className={card}>
-      <h1 className={heading}>Company intelligence</h1>
-      {error ||
-        (matches === null
-          ? "Loading company…"
-          : matches.length
-            ? "Choose a company from the registry."
-            : "No matching company in the registry.")}
-      {matches?.map((c) => (
-        <div key={c.id}>
-          <Button variant="outline" onClick={() => setId(c.id)}>
-            {c.name} · {c.domain || c.id}
-          </Button>
+    <div className="iw-shell" data-collapsed={collapsed}>
+      <aside className="iw-rail">
+        <div className="iw-brand">
+          <span className="iw-mark">
+            <Compass />
+          </span>
+          <strong>
+            Company
+            <br />
+            Intelligence
+          </strong>
         </div>
-      ))}
-      <p>
-        <a className="text-sm underline" href="index.html">
-          Back to jobs
-        </a>
-      </p>
-    </section>
+        <nav aria-label="Intelligence workspace">{Object.keys(sections).map(nav)}</nav>
+        <div className="iw-railfoot">
+          <a href="index.html" title="Back to Find Jobs" aria-label="Back to Find Jobs">
+            <ArrowLeft />
+            <span>Find Jobs</span>
+          </a>
+          <button
+            className="iw-collapse"
+            title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            onClick={() => {
+              localStorage.setItem("intelligence-rail", collapsed ? "open" : "closed");
+              collapse(!collapsed);
+            }}
+          >
+            {collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
+            <span>Collapse sidebar</span>
+          </button>
+        </div>
+      </aside>
+      <div className="iw-main">
+        <header className="iw-top">
+          <span>
+            <LockKeyhole size={14} />
+            {local ? "Local workspace" : "Private workspace"}
+            <ChevronRight size={13} />
+            <b>{sections[section]}</b>
+          </span>
+          <div>
+            <ThemeToggle />
+            <AccountSlot />
+          </div>
+        </header>
+        <div className="iw-page" key={section}>
+          <header className="iw-heading">
+            <h1 id="content" tabIndex="-1">
+              {sections[section]}
+            </h1>
+          </header>
+          {progress && (
+            <div className="iw-notice" role={progress.failed ? "alert" : "status"}>
+              <Activity size={15} />
+              <span>
+                {progress.company} · {progress.message}
+              </span>
+              {!busy && progress.id && (
+                <button className="iw-link" onClick={() => go("runs", { run: progress.id })}>
+                  View run
+                </button>
+              )}
+            </div>
+          )}
+          {error && (
+            <div className="iw-notice" role="alert">
+              {error}
+              <button className="iw-link" onClick={refresh}>
+                Retry
+              </button>
+            </div>
+          )}
+          {!data && !error && <p role="status">Loading workspace…</p>}
+          {data && (
+            <>
+              {section === "overview" && <Overview data={data} go={go} />}
+              {section === "companies" && (
+                <>
+                  {jobsMessage && (
+                    <p className="iw-muted" role="status">
+                      {jobsMessage}
+                    </p>
+                  )}
+                  <Companies data={data} q={q} update={update} />
+                </>
+              )}
+              {section === "people" && <PeopleTable data={data} q={q} update={update} />}
+              {section === "runs" && <Runs data={data} q={q} update={update} />}
+              {section === "usage" && <Usage data={data} q={q} update={update} go={go} />}
+              {section === "settings" && (
+                <Spending
+                  data={{ budgets: data.budgets, usage: monthly(data.activity, monthUTC()) }}
+                  busy={busy}
+                  onSave={async (v) => {
+                    await api("/settings", "PUT", v);
+                    await refresh();
+                  }}
+                />
+              )}
+              <Details
+                data={data}
+                q={q}
+                update={update}
+                busy={busy}
+                execute={execute}
+                progress={progress}
+                jobsMessage={jobsMessage}
+              />
+            </>
+          )}
+        </div>
+      </div>
+    </div>
   );
 }
 function Intelligence() {
-  const { account, ready, localDiscovery } = useAuth();
+  const { ready, account, localDiscovery } = useAuth();
+  if (account?.isAdmin || localDiscovery)
+    return <Workspace key={account?.id || "local"} local={localDiscovery} />;
   return (
     <>
       <SiteHeader counter={false} />
-      <div className="mx-auto grid w-full max-w-5xl gap-5 px-4 py-6 md:px-6 md:py-10">
-        {localDiscovery && (
-          <p className="text-sm text-muted-foreground">
-            Local testing · Discovery uses your configured provider keys.
-          </p>
-        )}
-        {account?.isAdmin || localDiscovery ? (
-          <Directory key={account?.id || "local"} />
-        ) : (
-          <p role="status">
-            {!ready
-              ? "Checking access…"
-              : account
-                ? "Administrator access is required."
-                : "Sign in with your administrator Google account to open company intelligence."}
-          </p>
-        )}
+      <div className="p-6" role="status">
+        {!ready
+          ? "Checking access…"
+          : account
+            ? "Administrator access is required."
+            : "Sign in with your administrator Google account to open company intelligence."}
       </div>
     </>
   );
