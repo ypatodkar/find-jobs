@@ -10,6 +10,7 @@ const {
   advance,
 } = require("./engine.cjs");
 const { prepare, createProviders, envKey } = require("./providers.cjs");
+const rejected = require("./rejected.cjs");
 const micro = (dollars) => Math.floor(dollars * 1e6);
 const month = "date_trunc('month', now() at time zone 'UTC') at time zone 'UTC'";
 const uuid = (value) => typeof value === "string" && /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i.test(value);
@@ -28,6 +29,7 @@ const view = (r) => ({
   comparison: r.state.comparison,
   replayOf: r.state.replayOf,
   scoringOnly: r.state.scoringOnly,
+  reviewCandidate: r.state.reviewCandidate,
   personIds:
     r.status === "complete" && r.mode !== "comparison" && r.state.found.every((p) => p.id)
       ? r.state.found.map((p) => p.id)
@@ -61,11 +63,15 @@ async function savePeople(db, run, items, decisions) {
     const old = matchPerson(profiles, person);
     if (old === ambiguous) {
       (run.state.unresolved ||= []).push(person);
-      decisions.push({
-        name: person.name,
-        action: "unresolved",
-        reason: "Conflicting identity references during persistence.",
-      });
+      for (const decision of decisions.filter((d) => d.action === "retained" && d.personId === person.id)) {
+        Object.assign(decision, {
+          action: "unresolved",
+          profile: person,
+          reason: "Conflicting identity references during persistence.",
+        });
+      }
+      if (!profiles.some((p) => p.id === person.id))
+        run.state.found = run.state.found.filter((p) => p.id !== person.id);
       continue;
     }
     const merged = mergePerson(old || {}, person);
@@ -215,6 +221,7 @@ function createIntelligenceStore(pool, env, execute = createProviders(env)) {
             request: operation.body,
             ...(cached ? { cachedFrom: { run: cached.run_id, step: cached.step } } : {}),
             ...(run.mode === "replay" ? { replayedFrom: run.state.origin } : {}),
+            ...(run.state.reviewCandidate ? { reviewCandidate: run.state.reviewCandidate } : {}),
           },
         ],
       );
@@ -235,7 +242,20 @@ function createIntelligenceStore(pool, env, execute = createProviders(env)) {
       result = cached
         ? { data: cached.retrieval, cost: 0, usage: {}, estimated: false }
         : await execute(operation);
+      if (run.state.reviewCandidate && operation.provider === "openai" && result.data.people?.length > 1)
+        throw error(422, "Review returned multiple identities. Inspect the saved response before approving.");
       people = advance(run, result.data, decisions);
+      if (run.state.reviewCandidate && run.state.phase === "done") {
+        const decision = decisions.find((d) =>
+          ["rejected", "invalid", "retained", "unresolved"].includes(d.action),
+        );
+        run.state.assessment = {
+          verdict: decision?.action || "unresolved",
+          reason: decision?.reason || "The saved evidence did not establish this candidate’s identity.",
+          profile: people[0] || decision?.profile || null,
+        };
+        run.state.found = [];
+      }
     } catch (e) {
       failedResponse = e.providerResponse;
       message = e.status ? e.message : "The " + operation.provider + " response could not be processed.";
@@ -245,11 +265,11 @@ function createIntelligenceStore(pool, env, execute = createProviders(env)) {
         .rows[0];
       if (current.status !== "working" || current.version !== version) return view(current);
       const cost = result?.cost ?? operation.reserve;
-      const persisted = await savePeople(db, run, people, decisions);
+      const persisted = run.state.reviewCandidate ? [] : await savePeople(db, run, people, decisions);
       const trace = { response: result?.response ?? failedResponse, decisions, persisted };
       if (operation.provider === "openai" && result) trace.structured = result.data;
-      await db.query(
-        "UPDATE intelligence_calls SET cost=$3,usage=$4,estimated=$5,retrieval=$6,error=$7,trace=trace || $8::jsonb,finished_at=now() WHERE run_id=$1 AND step=$2",
+      const completedCall = await db.query(
+        "UPDATE intelligence_calls SET cost=$3,usage=$4,estimated=$5,retrieval=$6,error=$7,trace=trace || $8::jsonb,finished_at=now() WHERE run_id=$1 AND step=$2 RETURNING phase,step,trace,finished_at",
         [
           id,
           version,
@@ -263,6 +283,17 @@ function createIntelligenceStore(pool, env, execute = createProviders(env)) {
       );
 
       const status = message ? "stopped" : run.state.phase === "done" ? "complete" : "ready";
+      await rejected.archiveCall(db, {
+        ...completedCall.rows[0],
+        run_id: id,
+        company_id: run.company_id,
+        company: run.company,
+      });
+      if (run.state.reviewCandidate && status === "complete")
+        await db.query(
+          "UPDATE intelligence_rejected_candidates SET review_status='evaluated' WHERE id=$1 AND review_status='pending'",
+          [run.state.reviewCandidate],
+        );
       const updated = await db.query(
         "UPDATE intelligence_runs SET state=$2,status=$3,error=$4,version=version+1,updated_at=now() WHERE id=$1 RETURNING *",
         [id, run.state, status, message],
@@ -275,6 +306,71 @@ function createIntelligenceStore(pool, env, execute = createProviders(env)) {
     step,
     budgets,
     ledger,
+    async rejectedDetail(id) {
+      if (!uuid(id)) throw error(400, "Invalid candidate ID.");
+      return { ...(await rejected.rejection(pool, id)), reviews: await rejected.reviews(pool, id) };
+    },
+    async approve(id, body) {
+      if (!uuid(id)) throw error(400, "Invalid candidate ID.");
+      return transaction(pool, (db) => rejected.approve(db, id, body));
+    },
+    async reevaluate(id, body) {
+      if (!uuid(id) || !uuid(body.id)) throw error(400, "Invalid review request.");
+      return transaction(pool, async (db) => {
+        const row = await rejected.rejection(db, id);
+        const config = body.roles
+          ? criteria({ ...row.criteria, ...body, people: 1, searches: 1, fresh: false })
+          : { ...row.criteria, people: 1, searches: 1, fresh: false };
+        const existing = (
+          await db.query(
+            "SELECT * FROM intelligence_runs WHERE id=$1 OR (state->>'reviewCandidate'=$2 AND status IN ('ready','working')) ORDER BY (id=$1) DESC LIMIT 1",
+            [body.id, id],
+          )
+        ).rows[0];
+        if (existing) {
+          if (existing.state.reviewCandidate !== id || !isDeepStrictEqual(config, existing.criteria))
+            throw error(409, "A different review is already using this run or candidate.");
+          return view(existing);
+        }
+        const s = initialState();
+        Object.assign(s, {
+          reviewCandidate: id,
+          batches: [],
+          origin: { run: row.run_id, step: row.step },
+          sources: row.evidence.sources?.length ? row.evidence.sources : row.evidence.contextSources || [],
+          structured: row.evidence.deepFindings,
+        });
+        if (
+          row.profile.name &&
+          (row.rejection_stage === "Jev" || row.rejection_reason === "Configured people limit reached.")
+        ) {
+          s.phase = "score";
+          s.pending = [row.profile];
+          s.scoringOnly = true;
+        } else {
+          if (!s.sources.length && !s.structured)
+            throw error(
+              422,
+              "No cited source was saved for this candidate. Inspect the original profile for manual review.",
+            );
+          s.phase = "extract";
+          s.reviewTarget = {
+            name: row.profile.name,
+            title: row.profile.title,
+            linkedin: row.profile.linkedin,
+            github: row.profile.github,
+            originalExtraction: row.extracted_profile,
+          };
+        }
+        const review = (
+          await db.query(
+            "INSERT INTO intelligence_runs(id,company_id,company,criteria,mode,cap,state) VALUES($1,$2,$3,$4,'replay',$5,$6) RETURNING *",
+            [body.id, row.company_id, row.company, config, micro((await budgets(db)).run), s],
+          )
+        ).rows[0];
+        return view(review);
+      });
+    },
     async settings(body) {
       const value = budgetSettings(body);
       return transaction(pool, async (db) => {

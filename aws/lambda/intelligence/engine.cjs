@@ -85,6 +85,8 @@ function advance(run, result, decisions = []) {
       if (person.relevance === "no" && person.confidence >= 0.85 && person.evidence.length) {
         decisions.push({
           name: p.name,
+          inputIndex: i,
+          profile: person,
           action: "rejected",
           stage: "relevance",
           reason: person.relevanceReason,
@@ -99,13 +101,23 @@ function advance(run, result, decisions = []) {
         (s.unresolved ||= []).push(person);
         decisions.push({
           name: p.name,
+          inputIndex: i,
+          profile: person,
+          classification: result[i],
           action: "unresolved",
           reason: "Multiple existing identity references conflict.",
         });
         return;
       }
       if (!old && s.found.length >= run.criteria.people) {
-        decisions.push({ name: p.name, action: "limit", reason: "Configured people limit reached." });
+        decisions.push({
+          name: p.name,
+          inputIndex: i,
+          profile: person,
+          classification: result[i],
+          action: "limit",
+          reason: "Configured people limit reached.",
+        });
         return;
       }
       if (old) {
@@ -117,6 +129,7 @@ function advance(run, result, decisions = []) {
       }
       decisions.push({
         name: p.name,
+        inputIndex: i,
         action: "retained",
         personId: person.id,
         reason:

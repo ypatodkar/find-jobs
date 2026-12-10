@@ -8,6 +8,12 @@ function createIntelligenceApi(db, env) {
     const store = createIntelligenceStore(db(), env);
     if (method === "GET" && path === "/workspace")
       return { ...(await workspace(db(), await directory(), store)), roles };
+    const rejected = path.match(/^\/rejections\/([a-f0-9-]{36})(?:\/(approve|reevaluate))?$/i);
+    if (rejected) {
+      if (method === "GET" && !rejected[2]) return store.rejectedDetail(rejected[1]);
+      if (method === "POST" && rejected[2] === "approve") return store.approve(rejected[1], body);
+      if (method === "POST" && rejected[2] === "reevaluate") return store.reevaluate(rejected[1], body);
+    }
     const profile = path.match(/^\/people\/([a-f0-9-]{36})$/i);
     if (method === "GET" && profile) {
       const person = (

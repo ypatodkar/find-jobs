@@ -334,6 +334,6 @@ function createAccountApi({ getDescription, env = process.env, localDiscoveryAcc
     throw httpError(404, "Not found.");
   }
 
-  return { handle: handleAccountApi, migrate: (sql) => db().query(sql), close: () => pool?.end() };
+  return { handle: handleAccountApi, migrate: (sql) => db().query(sql), backfillRejected: () => require("./intelligence/rejected.cjs").backfillRejected(db()), close: () => pool?.end() };
 }
 module.exports = { createAccountApi };

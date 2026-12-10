@@ -206,5 +206,141 @@ module.exports = async function discoveryFixtures(pool) {
   assert.equal(legacy.accepted, null);
   assert.equal(legacy.rejected, null);
   assert.equal(requests.length, previousRequests);
+  // Archive all exclusions against the exact extraction slot and review old evidence in a new context.
+  await store.settings({ exa: 10, openai: 20, jev: 5, run: 10 });
+  const providers = [];
+  const candidate = {
+    ...person,
+    attributes: [
+      ...person.attributes,
+      { field: "linkedin", source: 0, values: ["https://linkedin.com/in/fixture-mira"] },
+    ],
+    sameAs: originalId,
+  };
+  const reviewing = createIntelligenceStore(pool, env, async (op) => {
+    providers.push(op.provider);
+    if (op.provider === "openai") {
+      const input = JSON.parse(op.body.input);
+      return {
+        data: {
+          people: input.reviewTarget
+            ? [candidate]
+            : [{ ...candidate, employment: "incorrect" }, { ...candidate, name: null }, candidate],
+          skippedSources: [],
+        },
+        cost: 0,
+      };
+    }
+    assert.equal(op.provider, "jev");
+    const expanded = op.body.state.roles.includes("Entire Engineering Team");
+    return {
+      data: [
+        {
+          role: "Engineering",
+          relevance: expanded ? "yes" : "no",
+          relevanceReason: expanded ? "Matches engineering" : "Outside CTO search",
+          confidence: 0.96,
+          relevanceScore: expanded ? 0.98 : 0.04,
+        },
+      ],
+      cost: 0,
+    };
+  });
+  async function reviewFinish(r) {
+    while (r.status === "ready") r = await reviewing.step(r.id, r.version);
+    assert.equal(r.status, "complete");
+    return r;
+  }
+  const replayed = await reviewFinish(await reviewing.replay([normal.id]));
+  const archived = (
+    await pool.query(
+      "SELECT * FROM intelligence_rejected_candidates WHERE run_id=$1 ORDER BY step,decision_index",
+      [replayed.id],
+    )
+  ).rows;
+  assert.deepEqual(
+    archived.map((r) => r.rejection_stage),
+    ["OpenAI", "validation", "Jev"],
+  );
+  assert.equal(archived[1].profile.linkedin, candidate.attributes[1].values[0]);
+  for (const r of archived) {
+    assert.deepEqual(r.source_urls, ["https://fixture.example/team"]);
+    assert.ok(r.evidence.sources[0].text.includes("Mira"));
+  }
+  const target = archived[2],
+    request = { id: randomUUID(), roles: ["Entire Engineering Team"] };
+  assert.equal(target.relevance_score, 0.04);
+  assert.deepEqual(target.extracted_profile, candidate);
+  const review = await reviewing.reevaluate(target.id, request);
+  assert.equal((await reviewing.reevaluate(target.id, request)).id, review.id);
+  const beforeReview = providers.length;
+  await reviewFinish(review);
+  assert.deepEqual(providers.slice(beforeReview), ["jev"]);
+  const assessed = await reviewing.rejectedDetail(target.id);
+  assert.equal(assessed.review_status, "evaluated");
+  assert.equal(assessed.reviews[0].assessment.verdict, "retained");
+  assert.equal(assessed.rejection_reason, "Outside CTO search");
+  assert.equal((await reviewing.trace(review.id, 0)).persisted.length, 0);
+  const extractReview = await reviewing.reevaluate(archived[0].id, { ...request, id: randomUUID() });
+  const beforeExtract = providers.length;
+  await reviewFinish(extractReview);
+  assert.deepEqual(providers.slice(beforeExtract), ["openai", "jev"]);
+  const approved = await Promise.all([reviewing.approve(target.id, {}), reviewing.approve(target.id, {})]);
+  assert.deepEqual(approved, [{ personId: originalId }, { personId: originalId }]);
+  assert.equal((await reviewing.dashboard(company)).people.length, 1);
+  assert.equal((await reviewing.rejectedDetail(target.id)).review_status, "approved");
+  const secondId = randomUUID(),
+    github = "https://github.com/fixture-other";
+  await pool.query("INSERT INTO intelligence_people(id,company_id,profile) VALUES($1,$2,$3)", [
+    secondId,
+    company.id,
+    { id: secondId, name: "Other engineer", github, evidence: [] },
+  ]);
+  const conflicting = {
+    ...candidate,
+    attributes: [...candidate.attributes, { field: "github", values: [github], source: 0 }],
+  };
+  const conflictStore = createIntelligenceStore(pool, env, async (op) => ({
+    cost: 0,
+    data:
+      op.provider === "openai"
+        ? { people: [conflicting], skippedSources: [] }
+        : [{ relevance: "yes", confidence: 0.92, relevanceScore: 0.91 }],
+  }));
+  let conflictRun = await conflictStore.replay([normal.id]);
+  while (conflictRun.status === "ready")
+    conflictRun = await conflictStore.step(conflictRun.id, conflictRun.version);
+  assert.equal(conflictRun.status, "complete");
+  const conflict = (
+    await pool.query("SELECT * FROM intelligence_rejected_candidates WHERE run_id=$1", [conflictRun.id])
+  ).rows[0];
+  assert.equal(conflict.rejection_stage, "deduplication");
+  assert.equal(conflict.relevance_score, 0.91);
+  assert.deepEqual(conflict.extracted_profile, conflicting);
+  await assert.rejects(conflictStore.approve(conflict.id, {}), /different people/);
+  assert.equal((await conflictStore.approve(conflict.id, { personId: originalId })).personId, originalId);
+  const afterConflict = (await conflictStore.dashboard(company)).people;
+  assert.equal(afterConflict.length, 2);
+  assert.equal(afterConflict.filter((p) => p.github === github).length, 1);
+  // Recover missing audit rows from recorded decisions without a provider request.
+  const { backfillRejected } = require("../aws/lambda/intelligence/rejected.cjs");
+  await pool.query("DELETE FROM intelligence_rejected_candidates WHERE id=$1", [archived[1].id]);
+  await backfillRejected(pool);
+  await backfillRejected(pool);
+  assert.equal(
+    (
+      await pool.query("SELECT count(*)::int AS n FROM intelligence_rejected_candidates WHERE run_id=$1", [
+        replayed.id,
+      ])
+    ).rows[0].n,
+    3,
+  );
+  const evidence = (
+    await pool.query(
+      "SELECT * FROM intelligence_company_evidence WHERE company_id=$1 AND started_at < now()-interval '30 days' AND raw_response IS NOT NULL",
+      [company.id],
+    )
+  ).rows;
+  assert.ok(evidence.some((c) => c.raw_response.results[0].text === text));
   await assert.rejects(start({ id: normal.id, people: 1 }), /already in use/);
 };

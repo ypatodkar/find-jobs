@@ -31,6 +31,18 @@ async function main() {
       const heldStep = new Promise((resolve) => {
         finishStep = resolve;
       });
+      const rejected = {
+        id: "rejected-one",
+        name: "Ari Fixture",
+        title: "Staff Engineer",
+        companyId: company.id,
+        company: company.name,
+        runId: "original",
+        stage: "Jev",
+        reason: "Outside CTO criteria",
+        status: "pending",
+        rejected: new Date().toISOString(),
+      };
       const errors = [];
       page.on("pageerror", (e) => errors.push(e.message));
       await page.route("**/*", async (route) => {
@@ -75,11 +87,34 @@ async function main() {
               cost: 0,
               providers: ["openai"],
             })),
+            rejections: [rejected],
             activity: [],
             budgets,
             roles,
           });
         }
+        if (p.endsWith("/rejections/rejected-one/approve")) {
+          rejected.status = "approved";
+          return json({ personId: "p1" });
+        }
+        if (p.endsWith("/rejections/rejected-one"))
+          return json({
+            id: rejected.id,
+            profile: { name: rejected.name },
+            company,
+            company_id: company.id,
+            criteria: { roles: ["CTO"] },
+            run_id: "original",
+            review_status: rejected.status,
+            rejection_stage: "Jev",
+            rejected_at: rejected.rejected,
+            rejection_reason: rejected.reason,
+            source_urls: ["https://fixture.example/team"],
+            evidence: { excerpts: [{ quote: "Engineering team listing" }] },
+            reviews: [],
+            extracted_profile: { name: rejected.name },
+            accepted_person_id: rejected.status === "approved" ? "p1" : null,
+          });
         if (p.endsWith("/people/p1")) return json(profile);
         if (p === "/api/admin/intelligence/dashboard") {
           reads++;
@@ -199,6 +234,13 @@ async function main() {
       await page.getByLabel("Verified", { exact: true }).check();
       await page.keyboard.press("Escape");
       await page.getByRole("button", { name: "Mira Sample" }).waitFor();
+      await page.getByRole("tab", { name: "Rejected Candidates" }).click();
+      await page.getByRole("button", { name: "Ari Fixture" }).click();
+      await page.getByText("Engineering team listing", { exact: true }).waitFor();
+      await page.getByText("Original extracted profile", { exact: true }).click();
+      await page.getByRole("button", { name: "Approve candidate" }).click();
+      await page.getByRole("button", { name: "View approved person" }).waitFor();
+      await page.keyboard.press("Escape");
       await nav.getByRole("link", { name: "Run History" }).click();
       await page.getByRole("button", { name: "Fixture Studio", exact: true }).click();
       await page.getByRole("button", { name: "View call trace" }).click();

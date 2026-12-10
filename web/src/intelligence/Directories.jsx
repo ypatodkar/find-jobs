@@ -154,7 +154,9 @@ export function PeopleTable({ data, q, update }) {
     { key: "has", label: "Available profiles", options: profiles.map((p) => [p, profileLabels[p]]) },
   ];
   const scope = q.get("scope") || "all";
-  const eligible = data.runs.filter((r) => r.mode !== "comparison" && r.status === "complete");
+  const eligible = data.runs.filter(
+    (r) => !r.reviewCandidate && r.mode !== "comparison" && r.status === "complete",
+  );
   const latest = new Map();
   for (const r of eligible) if (!latest.has(r.companyId)) latest.set(r.companyId, r);
   const scopedRuns = scope === "latest" ? [...latest.values()] : data.runs.filter((r) => r.id === scope);
@@ -205,7 +207,7 @@ export function PeopleTable({ data, q, update }) {
         <option value="all">All historical results</option>
         <option value="latest">Latest completed run per company</option>
         {data.runs
-          .filter((r) => r.mode !== "comparison")
+          .filter((r) => !r.reviewCandidate && r.mode !== "comparison")
           .map((r) => (
             <option key={r.id} value={r.id}>
               {r.companyName} · {stamp(r.started)} · {r.id.slice(0, 6)}

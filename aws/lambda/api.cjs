@@ -67,6 +67,7 @@ async function releaseAction(event, context) {
   if (event.requestContext) throw new Error('Release actions require an internal invocation.');
   if (event.releaseAction === 'migrate') {
     await api.migrate(fs.readFileSync(path.join(__dirname, '..', 'schema.sql'), 'utf8'));
+    await api.backfillRejected();
     return { ok: true, migrated: true };
   }
   if (event.releaseAction === 'smoke') {

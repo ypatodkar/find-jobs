@@ -21,7 +21,8 @@ import SiteHeader from "./components/SiteHeader.jsx";
 import { AccountSlot } from "./components/Account.jsx";
 import { ThemeToggle } from "./components/HeaderExtras.jsx";
 import { api, changeURL, indexWorkspace, monthUTC, parseRoute, sections } from "./intelligence/model.js";
-import { Companies, PeopleTable, Runs } from "./intelligence/Directories.jsx";
+import { PeopleDirectory } from "./intelligence/Rejected.jsx";
+import { Companies, Runs } from "./intelligence/Directories.jsx";
 import { Details } from "./intelligence/Details.jsx";
 import { monthly, Overview, Usage } from "./intelligence/Insights.jsx";
 import { Spending } from "./intelligence/Controls.jsx";
@@ -119,6 +120,7 @@ function Workspace({ local }) {
       company: null,
       tab: null,
       person: null,
+      rejection: null,
       run: null,
       name: null,
       domain: null,
@@ -162,7 +164,11 @@ function Workspace({ local }) {
         if (!alive.current) break;
         r = await api("/runs/" + r.id + "/step", "POST", { version: r.version });
       }
-      notice(r.error || "Complete · " + r.found + " people", r.id, !!r.error);
+      notice(
+        r.error || (r.reviewCandidate ? "Candidate review complete" : "Complete · " + r.found + " people"),
+        r.id,
+        !!r.error,
+      );
     } catch (e) {
       notice(e.message, existing?.id, true);
     } finally {
@@ -281,7 +287,16 @@ function Workspace({ local }) {
                   <Companies data={data} q={q} update={update} />
                 </>
               )}
-              {section === "people" && <PeopleTable data={data} q={q} update={update} />}
+              {section === "people" && (
+                <PeopleDirectory
+                  data={data}
+                  q={q}
+                  update={update}
+                  execute={execute}
+                  refresh={refresh}
+                  busy={busy}
+                />
+              )}
               {section === "runs" && <Runs data={data} q={q} update={update} />}
               {section === "usage" && <Usage data={data} q={q} update={update} go={go} />}
               {section === "settings" && (

@@ -259,6 +259,10 @@ Open `intelligence.html` or choose **Company Intelligence** in the verified admi
 
 The People directory defaults to all historical profiles. “Latest completed run per company” uses saved membership from each company’s latest completed discovery or replay. Comparisons stay in Run History. Counts unavailable in older traces appear as dashes. Directory filters and selected records are addressable in the URL.
 
+In **People → Rejected Candidates**, filter by company, role, reason or run. Open a decision to inspect its original profile, cited evidence and search criteria. **Re-evaluate** scores the saved evidence against the selected roles and original location. Jev handles role mismatches. Employment or identity reviews first use OpenAI on the saved sources. Reviews have a retrieval cost of $0 and use the configured model budgets. **Approve candidate** creates or merges a directory profile while retaining the rejection and subsequent reviews.
+
+PostgreSQL keeps original search responses and extracted links in the call history. The `intelligence_company_evidence` view groups original retrievals by company, and `intelligence_rejected_candidates` records each excluded candidate per decision. The API release migration also imports candidate-level decisions from older traces. Runs predating full trace logging retain the evidence originally recorded.
+
 Use the existing authenticated API release and schema migration described above. Configure `OPENAI_API_KEY`, `EXA_API_KEY` and the existing `TYPESAFE_API_KEY` on the API server. Local development reads these values from the ignored repository-root `.env`. Keep provider credentials out of frontend build variables.
 
 The Lambda bundle includes the checked-in company registry. To follow registry updates between API releases, set `INTELLIGENCE_REGISTRY_BUCKET` to the existing scraper state bucket and grant the Lambda role `s3:GetObject` on `_scraper/company-directory.json`. The normal registry save writes only company IDs, names and domains there. Local development reads the current scraper state when available.

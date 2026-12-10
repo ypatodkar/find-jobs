@@ -1,16 +1,16 @@
 // Project historical data in PostgreSQL. Raw sources and provider payloads are
 // fetched only when the administrator opens a timeline step.
 async function workspace(db, registry, store) {
-  const [runRows, callRows, profiles, budgets] = await Promise.all([
+  const [runRows, callRows, profiles, budgets, rejected] = await Promise.all([
     db.query(`SELECT id, company_id, company, criteria, mode, cap::float8, status, version, error,
       started_at AS started, updated_at AS updated, state->>'phase' AS phase,
       jsonb_array_length(state->'found') AS found, state->'comparison' AS comparison,
-      state->'scoringOnly' AS "scoringOnly", ARRAY(SELECT p->>'id' FROM jsonb_array_elements(state->'found') p WHERE p->>'id' IS NOT NULL) AS members
+      state->>'reviewCandidate' AS "reviewCandidate", state->'scoringOnly' AS "scoringOnly", ARRAY(SELECT p->>'id' FROM jsonb_array_elements(state->'found') p WHERE p->>'id' IS NOT NULL) AS members
       FROM intelligence_runs ORDER BY started_at DESC`),
     db.query(`SELECT run_id, provider, phase, cached, cost::float8, started_at, trace ? 'persisted' AS receipts,
       jsonb_array_length(retrieval->'sources') AS retrieved,
       jsonb_array_length(trace->'structured'->'people') AS extracted,
-      CASE WHEN trace ? 'decisions' THEN jsonb_array_length(jsonb_path_query_array(trace->'decisions','$[*] ? (@.action == "rejected")')) END AS rejected,
+      CASE WHEN trace ? 'decisions' THEN jsonb_array_length(jsonb_path_query_array(trace->'decisions','$[*] ? (@.action == "rejected" || @.action == "invalid" || @.action == "unresolved" || @.action == "limit")')) END AS rejected,
       CASE WHEN trace ? 'decisions' AND phase='score' THEN jsonb_array_length(jsonb_path_query_array(trace->'decisions','$[*] ? (@.action == "retained")')) END AS accepted,
       ARRAY(SELECT p->'profile'->>'id' FROM jsonb_array_elements(trace->'persisted') p) AS saved
       FROM intelligence_calls`),
@@ -23,6 +23,12 @@ async function workspace(db, registry, store) {
         WHEN jsonb_array_length(COALESCE(profile->'evidence','[]'))>0 THEN 'Uncertain'
         ELSE 'No evidence' END AS verification FROM intelligence_people`),
     store.budgets(),
+    db.query(`SELECT a.id,a.company_id AS "companyId", a.run_id AS "runId",a.rejected_at AS rejected,
+      r.company->>'name' AS company, coalesce(a.profile->>'name',a.extracted_profile->>'name') AS name,
+      coalesce(a.profile->>'title',a.extracted_profile->>'title') AS title,
+      coalesce(a.profile->>'role',a.evidence->'classification'->>'role') AS role,
+      a.rejection_stage AS stage,a.rejection_reason AS reason,a.review_status AS status
+      FROM intelligence_rejected_candidates a JOIN intelligence_runs r ON r.id=a.run_id ORDER BY a.rejected_at DESC`),
   ]);
   const companies = new Map(registry.map((c) => [c.id, c]));
   const runMap = new Map(runRows.rows.map((r) => [r.id, r]));
@@ -85,6 +91,7 @@ async function workspace(db, registry, store) {
   return {
     companies: [...companies.values()],
     runs,
+    rejections: rejected.rows,
     people: profiles.rows.map(({ company_id, ...p }) => ({
       ...p,
       companyId: company_id,

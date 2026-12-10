@@ -56,6 +56,7 @@ function planRequest(run) {
     previousQueries: s.queries,
     previousPeople: s.found.map((p) => [p.name, p.title]),
     knownPeople: run.knownPeople,
+    reviewTarget: s.reviewTarget,
     sources: s.sources.map((src, index) => ({ ...src, index, publishedEmails: publicEmails(src) })),
     deepFindings: s.structured || undefined,
   };
@@ -64,7 +65,11 @@ function planRequest(run) {
     store: false,
     service_tier: "default",
     instructions: extracting
-      ? extraction + (run.mode === "replay" ? " This is a replay; omit next." : " " + planning)
+      ? extraction +
+        (s.reviewTarget
+          ? " Re-evaluate only the identity in reviewTarget using the supplied sources. The original extraction may use different source indices. Base citations on the current sources. Return zero people if that identity cannot be established. Never substitute a different person."
+          : "") +
+        (run.mode === "replay" ? " This is a replay; omit next." : " " + planning)
       : planning,
     input: JSON.stringify(input),
     max_output_tokens: extracting ? 6500 : 350,
@@ -79,7 +84,7 @@ function planRequest(run) {
         parameters: extracting
           ? {
               ...object({
-                people: { type: "array", items: candidate },
+                people: { type: "array", items: candidate, ...(s.reviewTarget ? { maxItems: 1 } : {}) },
                 skippedSources: {
                   type: "array",
                   items: object({ source: { type: "integer" }, reason: text }),
@@ -222,8 +227,31 @@ function createProviders(env, fetcher = fetch) {
         },
         body: JSON.stringify(body),
       });
-      if (!res.ok) throw error(502, provider + " returned HTTP " + res.status + ".");
-      result = await res.json();
+      if (provider === "exa") {
+        const payload = await res.text();
+        try {
+          result = JSON.parse(payload);
+        } catch {
+          result = payload;
+        }
+        if (!res.ok || !result || typeof result !== "object") {
+          const failure = error(
+            502,
+            "Exa returned " + (res.ok ? "an unreadable response." : "HTTP " + res.status + "."),
+          );
+          // Keep the retrieval body for inspection, including failures, without retaining credentials.
+          const sanitized = payload.replaceAll(key, "[redacted]");
+          try {
+            failure.providerResponse = JSON.parse(sanitized);
+          } catch {
+            failure.providerResponse = sanitized;
+          }
+          throw failure;
+        }
+      } else {
+        if (!res.ok) throw error(502, provider + " returned HTTP " + res.status + ".");
+        result = await res.json();
+      }
     }
     const usage = result.usage || {};
     // Record provider JSON for retrieval and scoring. For OpenAI retain the public

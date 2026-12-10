@@ -91,7 +91,12 @@ export function indexWorkspace(raw, jobData) {
     if (c) {
       c.runs.push(r);
       c.cost += r.cost;
-      if (r.status === "complete" && r.mode !== "comparison" && (!c.last || c.last < r.updated))
+      if (
+        !r.reviewCandidate &&
+        r.status === "complete" &&
+        r.mode !== "comparison" &&
+        (!c.last || c.last < r.updated)
+      )
         c.last = r.updated;
     }
   }

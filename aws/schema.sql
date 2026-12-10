@@ -310,3 +310,36 @@ CREATE INDEX IF NOT EXISTS intelligence_company_people ON intelligence_people(co
 
 -- Private per-step provider payloads and outcomes are loaded on demand.
 ALTER TABLE intelligence_calls ADD COLUMN IF NOT EXISTS trace jsonb;
+
+-- Decisions belong to a search context. Snapshot data is never subject to the search cache TTL.
+CREATE TABLE IF NOT EXISTS intelligence_rejected_candidates (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id text NOT NULL,
+  run_id uuid NOT NULL,
+  step integer NOT NULL,
+  decision_index integer NOT NULL,
+  extracted_profile jsonb NOT NULL,
+  profile jsonb NOT NULL,
+  retrieval_provider text NOT NULL,
+  source_urls text[] NOT NULL,
+  evidence jsonb NOT NULL,
+  rejection_stage text NOT NULL CHECK (rejection_stage IN ('OpenAI','validation','Jev','deduplication')),
+  rejection_reason text NOT NULL,
+  relevance_score double precision,
+  confidence double precision,
+  rejected_at timestamptz NOT NULL,
+  review_status text NOT NULL DEFAULT 'pending' CHECK (review_status IN ('pending','evaluated','approved')),
+  accepted_person_id uuid REFERENCES intelligence_people(id),
+  approved_at timestamptz,
+  UNIQUE(run_id,step,decision_index),
+  FOREIGN KEY(run_id,step) REFERENCES intelligence_calls(run_id,step)
+);
+CREATE INDEX IF NOT EXISTS intelligence_rejected_company ON intelligence_rejected_candidates(company_id,rejected_at DESC);
+CREATE INDEX IF NOT EXISTS intelligence_candidate_review_runs ON intelligence_runs ((state->>'reviewCandidate')) WHERE state ? 'reviewCandidate';
+
+-- A permanent company index over the original retrievals, including legacy normalized sources.
+CREATE OR REPLACE VIEW intelligence_company_evidence AS
+  SELECT r.company_id,c.run_id,c.step,c.provider,c.started_at,c.retrieval,
+    c.trace->'response' AS raw_response
+  FROM intelligence_calls c JOIN intelligence_runs r ON r.id=c.run_id
+  WHERE c.phase='search' AND NOT c.cached;

@@ -9,7 +9,7 @@ import { DiscoveryForm } from "./Controls.jsx";
 import { TextAction } from "./Table.jsx";
 import { siteLink, tag } from "./Directories.jsx";
 import { api, traceFor, historyFor, stamp, date, safeLink, status } from "./model.js";
-function Drawer({ title, description, onClose, children }) {
+export function Drawer({ title, description, onClose, children }) {
   const opener = useRef(null);
   return (
     <Sheet
