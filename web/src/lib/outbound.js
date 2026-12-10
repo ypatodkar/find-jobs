@@ -19,3 +19,17 @@ export function withSource(url) {
   const joiner = !base.includes("?") ? "?" : /[?&]$/.test(base) ? "" : "&";
   return base + joiner + tag + hash;
 }
+
+// Boards supply either a bare company domain or a full URL. Link to its homepage.
+export function companyHomepage(domain) {
+  if (typeof domain !== "string") return null;
+  const value = domain.trim();
+  if (!value || /[\s\\]/.test(value)) return null;
+  try {
+    const url = new URL(/^https?:\/\//i.test(value) ? value : `https://${value}`);
+    if (!url.hostname.includes(".") || url.username || url.password || /^[/?#]/.test(value)) return null;
+    return withSource(url.origin + "/");
+  } catch {
+    return null;
+  }
+}

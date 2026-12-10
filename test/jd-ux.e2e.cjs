@@ -25,6 +25,7 @@ const description = `<h3>About the role</h3><p>Build the infrastructure that hel
 const result = {score:20,findings,summary:{demonstrated:6,total:28},checkedAt:Date.now(),limits:{},rubricVersion:'resume-fit-v4'};
 const resumes = [{id:'r_systems',label:'Systems resume'},{id:'r_data',label:'Data resume'},{id:'r_frontend',label:'Frontend resume'}];
 const jobs = Array.from({length:140},(_,i)=>({job_id:`job_${i}`,title:i===0?'Senior Software Engineer':i===1?'Senior Data Engineer':`Software Engineer, Platform ${i+1}`,company:i===0?'Telescope':i===1?'Re:Build Manufacturing':'Engineering Company',city:'New York',remote:true,roles:['backend'],firms:['a16z'],seniority:'senior',source:'ats',ats:'Greenhouse',salary:'$160,000–$210,000',salaryMin:160000,salaryMax:210000,posted:new Date(Date.now()-i*60000).toISOString(),url:'https://example.com/job',described:true}));
+jobs[0].domain = 'telescope.example';
 let mode='normal',postCalls=0,getCalls=0,postScore=20,lastPost=null;
 let reviewCalls=0,lastReview=null,reviewFailure=false;
 let lastResumePost=null,resumePostCalls=0,resumeDeleteCalls=0,resumeWriteError=false;
@@ -522,6 +523,10 @@ async function main(){
     await page.locator('#detail-top .detail-save').click();assert.equal(await page.locator('#detail-top .detail-save').getAttribute('aria-pressed'),'true');
     assert.equal(await page.locator('#detail-bar .detail-save').getAttribute('aria-pressed'),'true','both Save buttons stay in step');
     assert.equal(await page.locator('#detail-top .detail-apply').getAttribute('href'),'https://example.com/job?utm_source=jobs.ypatodkar.com','Apply says it came from this site');
+    const companySite = 'https://telescope.example/?utm_source=jobs.ypatodkar.com';
+    const companyLink = page.locator('.detail-company').getByRole('link', {name:'Telescope', exact:true});
+    assert.equal(await companyLink.getAttribute('href'), companySite);
+    assert.equal(await companyLink.getAttribute('target'), '_blank');
     assert.ok((await page.locator('.detail-meta').textContent()).includes('160'));
     // The list is part of the page, so its position is the page's scroll position.
     await page.evaluate(()=>{window.scrollTo(0,document.querySelector('#results-split').offsetTop+200);document.querySelector('.job-detail').scrollTop=500;});
@@ -529,8 +534,11 @@ async function main(){
     // LinkedIn-style: the full header scrolls away and the slim bar takes over at the top.
     const scrolled=await page.evaluate(()=>({left:window.scrollY,right:document.querySelector('.job-detail').scrollTop,bar:document.querySelector('#detail-bar').classList.contains('is-shown'),barTop:document.querySelector('#detail-bar').getBoundingClientRect().top,pane:document.querySelector('.job-detail').getBoundingClientRect().top}));
     assert.ok(scrolled.right>0&&scrolled.left>0);assert.ok(scrolled.bar,'slim bar shows once the header is scrolled away');assert.ok(Math.abs(scrolled.barTop-scrolled.pane)<3,'slim bar sits at the top of the pane');
+    assert.equal(await page.locator('#detail-bar').getByRole('link', {name:'Telescope', exact:true}).getAttribute('href'), companySite);
     const listAt=await page.evaluate(()=>window.scrollY);
     await page.locator('.job[data-job-id="job_4"]').click();assert.equal(await page.locator('.job-detail').evaluate(el=>el.scrollTop),0);
+    assert.equal(await page.locator('.detail-company').textContent(), 'Engineering Company');
+    assert.equal(await page.locator('.detail-company a, #detail-bar .detail-bar-sub a').count(), 0);
     assert.ok(Math.abs(await page.evaluate(()=>window.scrollY)-listAt)<40,'job selection retains list position');
     await waitScore(60);
     await page.evaluate(()=>document.querySelector('.job-detail').scrollTop=350);

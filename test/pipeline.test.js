@@ -82,7 +82,7 @@ const job = (over) => ({
   job_id: "acme_ats_1", company: "Acme", title: "Software Engineer", city: "New York", url: "https://acme.test/jobs/1",
   roles: ["swe"], seniority: "mid", posted: "2026-10-01", remote: false, salary: "", salaryMin: null, salaryMax: null,
   locations: ["New York, NY"], sponsorship: "unknown", sponsorshipEvidence: "", sponsorshipTypes: [],
-  size: "51-200", stage: "Series A", markets: ["AI"], staffCount: 120, domain: "acme.test", logo: null, source: "ats",
+  size: "51-200", stage: "Series A", markets: ["AI"], staffCount: 120, domain: "acme.test", employerHomepage: "acme.test", logo: null, source: "ats",
   ...over,
 });
 const scrape = (jobs, extra = {}) => ({
@@ -107,7 +107,59 @@ test("the all-jobs download leaves out server-only fields and empty values", () 
   const co = out.companies[row.c];
   assert.equal(co.n, "Acme");
   assert.equal(co.size, "51-200");
-  assert.equal("staffCount" in co || "domain" in co, false);
+  assert.equal("staffCount" in co, false);
+  assert.equal(co.domain, "https://acme.test");
+});
+
+test("country and investor feeds publish only the homepage origin", async () => {
+  const { expand } = await import("../web/src/lib/jobs.js");
+  const data = scrape([
+    job({ employerHomepage: "https://acme.test/private?token=feed-secret#fragment" }),
+    job({ title: "Designer", employerHomepage: "https://user:feed-secret@another.test/path" }),
+    job({ title: "Manager", employerHomepage: "ftp://elsewhere.test/private" }),
+  ]);
+  const country = allJobsPayload(data);
+  const investor = firmPayload(data, "a16z");
+  for (const payload of [country, investor]) {
+    assert.deepEqual(expand(payload).map(j => j.domain), ["https://acme.test", undefined, undefined]);
+    assert.doesNotMatch(JSON.stringify(payload), /feed-secret|private|fragment|another\.test|elsewhere\.test/);
+  }
+});
+
+test("a standalone rebuild of legacy results omits unverified homepages", async () => {
+  const { expand } = await import("../web/src/lib/jobs.js");
+  const legacy = job();
+  delete legacy.employerHomepage;
+  const data = scrape([legacy]);
+  for (const payload of [allJobsPayload(data), firmPayload(data, "a16z")]) {
+    assert.equal(expand(payload)[0].domain, undefined);
+    assert.equal(JSON.stringify(payload).includes('"employerHomepage"'), false);
+  }
+});
+
+test("same-name employers keep their own links through packing and browser expansion", async () => {
+  const { expand } = await import("../web/src/lib/jobs.js");
+  const rows = ["alpha.test", "beta.test", undefined].map((domain, i) =>
+    job({ job_id: "role_" + i, title: "Engineer " + i, domain, employerHomepage: domain }));
+  for (const input of [rows, [...rows].reverse(), [rows[0], rows[2]]]) {
+    const payload = allJobsPayload(scrape(input));
+    assert.equal(payload.companies[0].domain, undefined);
+    assert.deepEqual(expand(payload).map(j => [j.job_id, j.domain]), input.map(j => [j.job_id, j.domain && "https://" + j.domain]));
+  }
+});
+
+test("a name, title and city match cannot transfer a homepage even when the apply URLs suggest the same hiring board", () => {
+  const board = job({ source: "board", url: "https://jobs.lever.co/first/1" });
+  for (const url of [board.url, "https://jobs.lever.co/second/2", "https://other.test/jobs/1", undefined]) {
+    const ats = job({ url });
+    delete ats.employerHomepage;
+    for (const rows of [[board, ats], [ats, board]]) {
+      const [merged] = mergeJobs(scrape(rows));
+      assert.equal(merged.source, "ats");
+      assert.equal(merged.employerHomepage, undefined);
+      assert.equal(allJobsPayload(scrape(rows)).companies[0].domain, undefined);
+    }
+  }
 });
 
 test("a job with no city keeps the field, so the location filter can still read it", () => {

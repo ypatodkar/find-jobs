@@ -19,3 +19,13 @@ test("outbound links say they came from this site, and nothing else about them c
     assert.equal(withSource(url), url, `left alone: ${url}`);
   }
 });
+
+test("company homepages use the known host and skip missing or invalid domains", async () => {
+  const { companyHomepage } = await load();
+  const expected = "https://www.acme.test/?utm_source=jobs.ypatodkar.com";
+  assert.equal(companyHomepage("www.acme.test"), expected);
+  assert.equal(companyHomepage(" https://www.acme.test/careers "), expected);
+  for (const value of [null, "", "not a domain", "/acme.test", "mailto:jobs@acme.test", "javascript:alert(1)"]) {
+    assert.equal(companyHomepage(value), null);
+  }
+});
