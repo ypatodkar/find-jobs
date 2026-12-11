@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { Users, BriefcaseBusiness, History, ScanSearch, ArrowUpRight } from "lucide-react";
+import { Users, BriefcaseBusiness, History, ScanSearch, ArrowLeft, ArrowUpRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { money, Profile, RunLog } from "../components/DiscoveryResults.jsx";
+import { DiscoveryProgress } from "./DiscoveryProgress.jsx";
 import { DiscoveryForm } from "./Controls.jsx";
 import { TextAction } from "./Table.jsx";
+import { PeopleRoster } from "./PeopleRoster.jsx";
 import { siteLink, tag } from "./Directories.jsx";
 import { api, traceFor, historyFor, stamp, date, safeLink, status } from "./model.js";
 export function Drawer({ title, description, onClose, children }) {
@@ -61,6 +63,15 @@ export function Details({ data, q, update, busy, execute, progress, jobsMessage 
     person = data.people.find((p) => p.id === q.get("person")),
     run = data.runs.find((r) => r.id === q.get("run"));
   const [config, setConfig] = useState(false);
+  const openedFromRoster = useRef(null);
+  const selectedPerson = q.get("person");
+  useEffect(() => {
+    if (selectedPerson || !openedFromRoster.current) return;
+    const { companyId, personId } = openedFromRoster.current;
+    openedFromRoster.current = null;
+    if (companyId === id)
+      document.querySelector(`.iw-drawer [data-person-id="${CSS.escape(personId)}"]`)?.focus();
+  }, [id, selectedPerson]);
   useEffect(() => {
     setConfig(false);
   }, [id]);
@@ -71,6 +82,11 @@ export function Details({ data, q, update, busy, execute, progress, jobsMessage 
         description={person && [person.title, person.companyName].filter(Boolean).join(" · ")}
         onClose={() => update({ person: null })}
       >
+        {c && (
+          <Button size="sm" variant="ghost" autoFocus onClick={() => update({ person: null })}>
+            <ArrowLeft /> Back to people
+          </Button>
+        )}
         {person ? (
           <>
             <div>{tag(person.verification)}</div>
@@ -110,20 +126,40 @@ export function Details({ data, q, update, busy, execute, progress, jobsMessage 
       </Drawer>
     );
   const tab = q.get("tab") || "people";
-  const ongoing = c.runs.find((r) => ["ready", "working"].includes(r.status));
+  const localProgress = progress?.companyId === c.id ? progress : null;
+  const live = busy && localProgress?.run;
+  const ongoing = live || c.runs.find((r) => ["ready", "working"].includes(r.status));
+  const current = ongoing || c.runs[0];
+  const starting = busy && localProgress && !localProgress.id;
+  const rosterQuery = new URLSearchParams();
+  if (q.get("rosterCompany") === id) {
+    for (const [k, v] of q) if (k.startsWith("people.")) rosterQuery.append(k.slice(7), v);
+  }
+  const clearRoster = Object.fromEntries(
+    [...q.keys()].filter((k) => k.startsWith("people.") || k === "rosterCompany").map((k) => [k, null]),
+  );
+  function updateRoster(patch, replace) {
+    const params = Object.fromEntries(Object.entries(patch).map(([k, v]) => ["people." + k, v]));
+    update({ ...(!rosterQuery.size ? clearRoster : {}), rosterCompany: id, ...params }, replace);
+  }
   return (
     <Drawer
       title={c.name}
       description="Company workspace"
-      onClose={() => update({ company: null, tab: null })}
+      onClose={() => update({ ...clearRoster, company: null, tab: null })}
     >
       <div className="iw-detailbar">
         <span>{siteLink(c) || c.name}</span>
-        {tag(c.status)}
+        {!ongoing && !starting && (
+          <Button size="sm" disabled={busy} onClick={() => setConfig(true)}>
+            <ScanSearch />
+            Discover People
+          </Button>
+        )}
       </div>
       <div className="iw-facts">
         <div>
-          <small>Last enriched</small>
+          <small>Last completed discovery</small>
           <strong>{date(c.last) || "—"}</strong>
         </div>
         <div>
@@ -135,22 +171,26 @@ export function Details({ data, q, update, busy, execute, progress, jobsMessage 
           <strong>{c.staffCount || c.size || "—"}</strong>
         </div>
       </div>
-      {progress?.companyId === c.id && (
-        <div role={progress.failed ? "alert" : "status"} className="iw-notice">
-          {progress.message}
-        </div>
+      {localProgress?.failed && localProgress.message !== current?.error && (
+        <p className="iw-notice" role="alert">
+          {localProgress.message}
+        </p>
       )}
-      <div className="iw-detailbar">
-        <Button size="sm" disabled={busy || !!ongoing} onClick={() => setConfig(true)}>
-          <ScanSearch />
-          Discover People
-        </Button>
-        {ongoing && (
-          <TextAction onClick={() => update({ run: ongoing.id })}>
-            View {status(ongoing.status).toLowerCase()} run
-          </TextAction>
-        )}
-      </div>
+      {starting ? (
+        <p className="iw-notice" role="status">
+          Starting discovery…
+        </p>
+      ) : (
+        current && (
+          <DiscoveryProgress
+            run={current}
+            driving={!!live}
+            busy={busy}
+            openRun={() => update({ run: current.id })}
+            resume={() => execute(c, current.mode, null, current)}
+          />
+        )
+      )}
       <Tabs value={tab} onValueChange={(v) => update({ tab: v }, true)}>
         <TabsList className="flex w-full">
           <TabsTrigger value="people">
@@ -167,33 +207,25 @@ export function Details({ data, q, update, busy, execute, progress, jobsMessage 
           </TabsTrigger>
         </TabsList>
         <TabsContent value="people">
-          {c.people.length ? (
-            <div className="iw-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Name / position</th>
-                    <th>Employment</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {c.people.map((p) => (
-                    <tr key={p.id}>
-                      <td>
-                        <TextAction onClick={() => update({ person: p.id })}>{p.name}</TextAction>
-                        <small>{p.title}</small>
-                      </td>
-                      <td>{tag(p.verification)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <p className="iw-empty">
-              No saved people. Select Discover People to choose roles and start a search.
-            </p>
-          )}
+          <PeopleRoster
+            data={data}
+            company={c}
+            q={rosterQuery}
+            update={updateRoster}
+            open={(personId) => {
+              openedFromRoster.current = { companyId: id, personId };
+              update({ person: personId });
+            }}
+            emptyText={
+              ongoing || starting
+                ? current?.mode === "comparison" || current?.reviewCandidate
+                  ? "This run evaluates evidence. Directory profiles appear here after discovery or manual approval."
+                  : "Matching people appear here after their profiles are scored and saved."
+                : current
+                  ? "Open the run details to inspect the discovery results."
+                  : "Choose Discover People to search for roles at this company."
+            }
+          />
         </TabsContent>
         <TabsContent value="jobs">
           {jobsMessage && <p role="status">{jobsMessage}</p>}
@@ -223,7 +255,10 @@ export function Details({ data, q, update, busy, execute, progress, jobsMessage 
         <DialogContent className="max-h-[90dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Discover people at {c.name}</DialogTitle>
-            <DialogDescription>Choose the roles and limits for this discovery run.</DialogDescription>
+            <DialogDescription>
+              Choose roles and limits. Discovery searches for people, extracts public profile details and
+              saves relevant matches.
+            </DialogDescription>
           </DialogHeader>
           <DiscoveryForm
             data={data}

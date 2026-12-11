@@ -15,6 +15,7 @@ const profile = {
   seniority: "executive",
   relevance: "yes",
   location: "Berlin",
+  linkedin: "https://www.linkedin.com/in/mira-fixture",
   evidence: [],
 };
 async function main() {
@@ -129,10 +130,11 @@ async function main() {
           runs = [
             {
               id: body.id,
+              mode: body.mode,
               criteria: body,
               started: new Date().toISOString(),
               status: "ready",
-              phase: "plan",
+              phase: "extract",
               version: 0,
               cap: budgets.run * 1e6,
               found: 0,
@@ -197,8 +199,13 @@ async function main() {
       await page.getByLabel("Maximum searches").fill("2");
       await page.getByLabel("Maximum people").fill("8");
       await page.getByRole("button", { name: "Start discovery" }).click();
-      await dialog.getByText("Planning queries", { exact: true }).waitFor();
-      assert.ok(await dialog.getByRole("button", { name: "Discover People" }).isDisabled());
+      await dialog.getByRole("heading", { name: "Enriching profiles from sources" }).waitFor();
+      await dialog.locator('li[aria-current="step"]').getByText("Enrich profiles").waitFor();
+      assert.equal(await dialog.getByRole("button", { name: "Discover People" }).count(), 0);
+      await dialog.getByRole("tab", { name: /People 0/ }).click();
+      await dialog
+        .getByText("Matching people appear here after their profiles are scored and saved.")
+        .waitFor();
       await dialog.getByRole("button", { name: "Close", exact: true }).click();
       const nav = page.getByRole("navigation", { name: "Intelligence workspace" });
       await nav.getByRole("link", { name: "Run History" }).click();
@@ -209,10 +216,23 @@ async function main() {
       await page.keyboard.press("Escape");
       await nav.getByRole("link", { name: "Companies", exact: true }).click();
       await page.getByRole("button", { name: "Fixture Studio", exact: true }).click();
+      await dialog.getByRole("heading", { name: "Discovery complete" }).waitFor();
       await dialog.getByRole("tab", { name: /People 1/ }).click();
+      const coverage = dialog.getByRole("group", { name: "Profile coverage" });
+      await coverage.getByRole("button", { name: "With work email 0" }).click();
+      await dialog.getByRole("heading", { name: "No published work emails" }).waitFor();
+      await dialog.getByRole("button", { name: "Show all people" }).click();
+      await dialog.getByRole("searchbox", { name: "Search people" }).fill("nonexistent");
+      await dialog.getByRole("heading", { name: "No matching people" }).waitFor();
+      await dialog.getByRole("searchbox", { name: "Search people" }).fill("CTO");
+      const linkedin = dialog.getByRole("link", { name: /LinkedIn for Mira/ });
+      assert.equal(await linkedin.getAttribute("href"), profile.linkedin);
+      assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth));
       await dialog.getByRole("button", { name: "Mira Sample" }).click();
       await dialog.getByText("Employment evidence").waitFor();
-      await dialog.getByRole("button", { name: "Close", exact: true }).click();
+      await dialog.getByRole("button", { name: "Back to people" }).click();
+      assert.equal(await dialog.getByRole("button", { name: "Mira Sample" }).evaluate((el) => el === document.activeElement), true);
+      assert.equal(await dialog.getByRole("searchbox", { name: "Search people" }).inputValue(), "CTO");
       await dialog.getByRole("button", { name: "Close", exact: true }).click();
       const search = page.getByRole("searchbox", { name: "Search Companies" });
       await search.fill("Other Company");

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
-import { PeopleTable } from "./Directories.jsx";
+import { PeopleRoster } from "./PeopleRoster.jsx";
 import { Drawer } from "./Details.jsx";
 import { TextAction, Table } from "./Table.jsx";
 import { api, safeLink, stamp } from "./model.js";
@@ -237,7 +237,7 @@ export function PeopleDirectory(props) {
           <TabsTrigger value="rejected">Rejected Candidates</TabsTrigger>
         </TabsList>
         <TabsContent value="accepted">
-          <PeopleTable {...props} />
+          <PeopleRoster data={props.data} q={q} update={update} open={(id) => update({ person: id })} />
         </TabsContent>
         <TabsContent value="rejected">
           <RejectedTable {...props} />

@@ -561,3 +561,100 @@
     max-height: 60dvh;
   }
 }
+
+.iw-runprogress {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  margin: 0 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+}
+.iw-runprogress small, .iw-runprogress p {
+  color: var(--muted-foreground);
+}
+.iw-runprogress h3 { margin: 2px 0; font-weight: 600; }
+.iw-runprogress ol, .iw-runprogress li, .iw-runlinks {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.iw-runprogress ol { font-size: 13px; color: var(--muted-foreground); }
+.iw-runprogress li[aria-current="step"] { font-weight: 650; color: var(--foreground); }
+.iw-runprogress li[data-past="true"] { color: var(--foreground); }
+.iw-runlinks { gap: 12px; }
+
+/* The same directory fits the full workspace and the narrower company sheet. */
+.iw-roster { container-type: inline-size; min-width: 0; padding-top: 12px; }
+.iw-coveragebar {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px;
+  background: var(--border); border: 1px solid var(--border); border-radius: 10px; overflow: hidden;
+}
+.iw-coveragebar button {
+  display: grid; justify-items: start; text-align: left; gap: 4px; padding: 12px 15px;
+  background: var(--card); color: var(--muted-foreground); cursor: pointer;
+}
+.iw-coveragebar button[aria-pressed=true] { box-shadow: inset 0 -3px var(--foreground); background: var(--muted); color: var(--foreground); }
+.iw-coveragebar button:hover { background: var(--muted); color: var(--foreground); }
+.iw-coveragebar button span { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; }
+.iw-coveragebar strong { font-size: 24px; line-height: 1.1; font-weight: 550; color: var(--foreground); font-variant-numeric: tabular-nums; }
+.iw-rostertools { display: flex; align-items: center; gap: 8px; margin-top: 15px; }
+.iw-rostersearch { flex: 1; min-width: 0; position: relative; }
+.iw-rostersearch > svg { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--muted-foreground); pointer-events: none; }
+.iw-rostersearch input { padding-left: 32px; width: 100%; }
+.iw-rosterorder,.iw-filterchips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.iw-rosterorder { padding: 9px 0; font-size: 12px; color: var(--muted-foreground); }
+.iw-rosterorder > span { margin-right: auto; }
+.iw-rosterorder label { display: inline-flex; align-items: center; gap: 4px; }
+.iw-rosterorder label select { max-width: 14em; cursor: pointer; min-height: 32px; }
+.iw-rosterorder .iw-select { max-width: min(225px,100%); width: auto; }
+.iw-filterchips { margin-top: 8px; }
+.iw-filterchips button,.iw-personcontacts a {
+  display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--border);
+  border-radius: 6px; padding: 3px 7px; font-size: 12px; line-height: 1.35; max-width: 100%; min-height: 26px;
+}
+.iw-filterchips button:hover,.iw-personcontacts a:hover { background: var(--muted); }
+.iw-personlist { border-block: 1px solid var(--border); }
+.iw-personrow { display: flex; align-items: flex-start; gap: 12px; padding: 14px 2px; }
+.iw-personrow + .iw-personrow { border-top: 1px solid var(--border); }
+.iw-personavatar {
+  display: grid; place-items: center; flex: 0 0 36px; height: 36px; border: 1px solid var(--border);
+  border-radius: 10px; background: var(--muted); color: var(--muted-foreground); font-size: 12px; font-weight: 650;
+}
+.iw-personmain { flex: 1; min-width: 0; }
+.iw-personline,.iw-personmeta,.iw-personcontacts { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 10px; }
+.iw-personline { justify-content: space-between; }
+.iw-personname { min-height: 24px; font-weight: 600; line-height: 1.35; font-size: 15px; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.iw-personname:hover { text-decoration: underline; text-underline-offset: 3px; }
+.iw-employment { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--muted-foreground); }
+.iw-employment[data-verified=true] { color: var(--foreground); }
+.iw-personjob { font-size: 13px; line-height: 1.45; margin-top: 2px; overflow-wrap:anywhere; }
+.iw-personmeta { font-size: 12px; color: var(--muted-foreground); margin-top: 3px; }
+.iw-personmeta span { display: inline-flex; align-items: center; gap: 4px; }
+.iw-personmeta:empty {display:none}
+.iw-personcontacts { margin-top: 8px; gap: 6px; }
+.iw-personcontacts a { background:var(--card); overflow-wrap: anywhere; }
+.iw-personcontacts svg,.iw-employment svg { flex-shrink: 0; }
+.iw-rosterempty { display:grid; justify-items:start; gap:7px; padding:22px 16px; background:var(--muted); border-radius:8px; margin-top:10px; }
+.iw-rosterempty > svg,.iw-rosterempty p { color: var(--muted-foreground); }
+.iw-rosterempty h3 { font-size:15px; font-weight:600; }
+.iw-rosterempty p { font-size:13px; }
+.iw-roster :is(button,a,select):focus-visible { outline:2px solid var(--ring); outline-offset:2px; }
+.iw-coveragebar button:focus-visible { outline-offset:-3px; }
+@container (max-width: 440px) {
+  .iw-coveragebar button { padding: 10px 8px; }
+  .iw-coveragebar button span { font-size: 11px; }
+  .iw-coveragebar span svg { display:none; }
+  .iw-personrow { gap:8px; }
+  .iw-personavatar { flex-basis:30px; height:30px; }
+  .iw-personline { align-items: flex-start; flex-direction:column; gap:2px; }
+  .iw-rosterorder .iw-select { max-width:100%; width:100%; }
+}
+
+@media (pointer: coarse) {
+  .iw-personname, .iw-personcontacts a, .iw-rosterorder select, .iw-filterchips button {
+    min-height: 44px;
+  }
+}

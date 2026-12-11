@@ -1,19 +1,7 @@
-import { ArrowUpRight, BriefcaseBusiness, Globe, Mail, Code2, Link2 } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
 import { Table, TextAction, Pill } from "./Table.jsx";
 import { money } from "../components/DiscoveryResults.jsx";
-import {
-  date,
-  stamp,
-  profiles,
-  profileLabels,
-  relevance,
-  safeLink,
-  status,
-  duration,
-  website,
-  within,
-  providers,
-} from "./model.js";
+import { date, stamp, status, duration, website, within, providers } from "./model.js";
 
 export const siteLink = (c) =>
   website(c) ? (
@@ -117,109 +105,6 @@ export function Companies({ data, q, update }) {
         (!q.has("registry") || !c.archived)
       }
     />
-  );
-}
-const icons = { linkedin: BriefcaseBusiness, github: Code2, portfolio: Globe, email: Mail };
-export function Contact({ p, k }) {
-  const Icon = icons[k] || Link2,
-    href = k === "email" ? (p.email ? "mailto:" + p.email : null) : safeLink(p[k]);
-  return href ? (
-    <a
-      className="iw-contact"
-      href={href}
-      target={k === "email" ? undefined : "_blank"}
-      rel="noreferrer"
-      aria-label={profileLabels[k] + " for " + p.name}
-      title={k === "email" ? p.email : profileLabels[k]}
-    >
-      <Icon size={15} />
-      {k === "email" && p.email}
-    </a>
-  ) : null;
-}
-export function PeopleTable({ data, q, update }) {
-  const rows = data.people;
-  const filters = [
-    companyFilter(data, rows),
-    ...["location", "role", "seniority", "verification"].map((key) => ({
-      key,
-      label: {
-        location: "Location",
-        role: "Role",
-        seniority: "Seniority",
-        verification: "Employment verification",
-      }[key],
-      options: unique(rows.flatMap((p) => (key === "role" ? [p.role, p.title] : [p[key]]))),
-    })),
-    { key: "has", label: "Available profiles", options: profiles.map((p) => [p, profileLabels[p]]) },
-  ];
-  const scope = q.get("scope") || "all";
-  const eligible = data.runs.filter(
-    (r) => !r.reviewCandidate && r.mode !== "comparison" && r.status === "complete",
-  );
-  const latest = new Map();
-  for (const r of eligible) if (!latest.has(r.companyId)) latest.set(r.companyId, r);
-  const scopedRuns = scope === "latest" ? [...latest.values()] : data.runs.filter((r) => r.id === scope);
-  const members = new Set(scopedRuns.flatMap((r) => r.members));
-  const partial = scopedRuns.some((r) => r.saved === null);
-  const cols = [
-    {
-      key: "name",
-      label: "Name",
-      render: (p) => <TextAction onClick={() => update({ person: p.id })}>{p.name}</TextAction>,
-    },
-    { key: "companyName", label: "Company" },
-    { key: "title", label: "Position" },
-    { key: "seniority", label: "Seniority" },
-    { key: "location", label: "Location" },
-    ...profiles.map((k) => ({
-      key: k,
-      label: profileLabels[k],
-      render: (p) => (p[k] ? <Contact p={p} k={k} /> : null),
-    })),
-    { key: "verification", label: "Employment", render: (p) => tag(p.verification) },
-    { key: "relevance", label: "Relevance", render: (p) => relevance(p.relevance) },
-    { key: "lastSeen", label: "Last discovered", render: (p) => date(p.lastSeen) },
-  ];
-  return (
-    <Table
-      label="People"
-      rows={rows}
-      columns={cols}
-      q={q}
-      update={update}
-      filters={filters}
-      searchText={(p) => [p.name, p.companyName, p.title, p.location, p.email].join(" ")}
-      matches={(p) =>
-        (scope === "all" || members.has(p.id)) &&
-        selected(q, "org", p.companyId) &&
-        any(q, "role", (v) => p.role === v || p.title === v) &&
-        ["location", "seniority", "verification"].every((k) => selected(q, k, p[k])) &&
-        any(q, "has", (k) => !!p[k])
-      }
-    >
-      <select
-        className="iw-select"
-        aria-label="People from run"
-        value={scope}
-        onChange={(e) => update({ scope: e.target.value, page: null })}
-      >
-        <option value="all">All historical results</option>
-        <option value="latest">Latest completed run per company</option>
-        {data.runs
-          .filter((r) => !r.reviewCandidate && r.mode !== "comparison")
-          .map((r) => (
-            <option key={r.id} value={r.id}>
-              {r.companyName} · {stamp(r.started)} · {r.id.slice(0, 6)}
-            </option>
-          ))}
-      </select>
-      {partial && (
-        <p role="status" className="iw-muted">
-          Some older runs did not record saved profile IDs. This view includes the recorded matches.
-        </p>
-      )}
-    </Table>
   );
 }
 export function Runs({ data, q, update }) {

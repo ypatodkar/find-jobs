@@ -23,6 +23,7 @@ import { ThemeToggle } from "./components/HeaderExtras.jsx";
 import { api, changeURL, indexWorkspace, monthUTC, parseRoute, sections } from "./intelligence/model.js";
 import { PeopleDirectory } from "./intelligence/Rejected.jsx";
 import { Companies, Runs } from "./intelligence/Directories.jsx";
+import { phases } from "./intelligence/DiscoveryProgress.jsx";
 import { Details } from "./intelligence/Details.jsx";
 import { monthly, Overview, Usage } from "./intelligence/Insights.jsx";
 import { Spending } from "./intelligence/Controls.jsx";
@@ -36,14 +37,6 @@ const icons = {
   usage: ChartNoAxesCombined,
   settings: Settings2,
 };
-const stages = {
-  plan: "Planning queries",
-  search: "Retrieving sources",
-  extract: "Extracting candidates",
-  score: "Classifying candidates",
-  done: "Complete",
-};
-
 function Workspace({ local }) {
   const [{ q, section }, setRoute] = useState(parseRoute),
     [raw, setRaw] = useState(null),
@@ -103,6 +96,21 @@ function Workspace({ local }) {
     };
   }, [needJobs]);
   const data = useMemo(() => raw && indexWorkspace(raw, jobData), [raw, jobData]);
+  const selectedCompany = data?.byId.get(q.get("company"));
+  const watching = selectedCompany?.runs.some((r) => ["ready", "working"].includes(r.status));
+  useEffect(() => {
+    if (!watching || busy) return;
+    let active = true;
+    async function poll() {
+      await refresh();
+      if (active) timer = setTimeout(poll, 5000);
+    }
+    let timer = setTimeout(poll, 5000);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [watching, busy, refresh]);
   function route(next, replace = false) {
     if (next.toString() === location.search.slice(1)) return;
     history[replace ? "replaceState" : "pushState"](
@@ -150,8 +158,8 @@ function Workspace({ local }) {
     if (lock.current || !c) return;
     lock.current = true;
     setBusy(true);
-    const notice = (message, id, failed = false) => {
-      if (alive.current) setProgress({ company: c.name, companyId: c.id, message, id, failed });
+    const notice = (message, id, failed = false, run = null) => {
+      if (alive.current) setProgress({ company: c.name, companyId: c.id, message, id, failed, run });
     };
     notice("Starting discovery…", existing?.id);
     try {
@@ -159,10 +167,12 @@ function Workspace({ local }) {
         existing || (await api("/runs", "POST", { ...form, company: c.id, mode, id: crypto.randomUUID() }));
       if (!existing && alive.current) await refresh();
       while (alive.current && ["ready", "working"].includes(r.status)) {
-        notice(stages[r.phase] || r.phase, r.id);
+        notice(phases[r.phase]?.title || r.phase, r.id, false, r);
         if (r.status === "working") await new Promise((resolve) => setTimeout(resolve, 1500));
         if (!alive.current) break;
+        const previous = r.version;
         r = await api("/runs/" + r.id + "/step", "POST", { version: r.version });
+        if (r.version !== previous && r.status === "ready") void refresh();
       }
       notice(
         r.error || (r.reviewCandidate ? "Candidate review complete" : "Complete · " + r.found + " people"),
@@ -252,7 +262,7 @@ function Workspace({ local }) {
               {sections[section]}
             </h1>
           </header>
-          {progress && (
+          {progress && (!selectedCompany || selectedCompany.id !== progress.companyId || q.has("run")) && (
             <div className="iw-notice" role={progress.failed ? "alert" : "status"}>
               <Activity size={15} />
               <span>
