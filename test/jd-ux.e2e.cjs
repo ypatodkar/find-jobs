@@ -26,6 +26,9 @@ const result = {score:20,findings,summary:{demonstrated:6,total:28},checkedAt:Da
 const resumes = [{id:'r_systems',label:'Systems resume'},{id:'r_data',label:'Data resume'},{id:'r_frontend',label:'Frontend resume'}];
 const jobs = Array.from({length:140},(_,i)=>({job_id:`job_${i}`,title:i===0?'Senior Software Engineer':i===1?'Senior Data Engineer':`Software Engineer, Platform ${i+1}`,company:i===0?'Telescope':i===1?'Re:Build Manufacturing':'Engineering Company',city:'New York',remote:true,roles:['backend'],firms:['a16z'],seniority:'senior',source:'ats',ats:'Greenhouse',salary:'$160,000–$210,000',salaryMin:160000,salaryMax:210000,posted:new Date(Date.now()-i*60000).toISOString(),url:'https://example.com/job',described:true}));
 jobs[0].domain = 'telescope.example';
+jobs[2].salary = 'USD 221,000–279,500';
+jobs[2].salaryMin = 221000;
+jobs[2].salaryMax = 279500;
 let mode='normal',postCalls=0,getCalls=0,postScore=20,lastPost=null;
 let reviewCalls=0,lastReview=null,reviewFailure=false;
 let lastResumePost=null,resumePostCalls=0,resumeDeleteCalls=0,resumeWriteError=false;
@@ -720,6 +723,22 @@ async function main(){
     assert.equal(await page.locator('.cgroup:has(.cg-head[data-company="Engineering Company"]) .job[data-job-id]').count(),138,'opening a company lists its roles');
     assert.equal(await page.locator('.cgroup.is-open .job-company').count(),0,'rows in a card do not repeat the company');
     assert.equal(await bigCo.evaluate(el=>el===document.activeElement),true,'focus stays on the company after it opens');
+    const salaryRow=page.locator('.cgroup.is-open .job[data-job-id="job_2"]');
+    const salaryLayout=await salaryRow.evaluate(row=>{
+      const salary=row.querySelector('.job-salary');
+      const place=row.querySelector('.job-place');
+      const range=document.createRange();
+      range.selectNodeContents(salary);
+      const text=range.getBoundingClientRect();
+      const location=place.getBoundingClientRect();
+      return {
+        salary:salary.textContent,
+        grid:getComputedStyle(row).display==='grid',
+        separate:text.right<=location.left || text.bottom<=location.top,
+      };
+    });
+    assert.deepEqual(salaryLayout,{salary:'USD 221,000–279,500',grid:true,separate:true},
+      'the expanded company row keeps the full salary clear of the location column');
     await checkPinnedCompany(page, bigCo);
     await page.screenshot({path:path.join(artifactDir,'companies-1440.png')});
     await page.locator('.cgroup.is-open .job[data-job-id="job_2"] .job-title').click();
