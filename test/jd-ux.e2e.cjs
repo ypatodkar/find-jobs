@@ -27,8 +27,8 @@ const resumes = [{id:'r_systems',label:'Systems resume'},{id:'r_data',label:'Dat
 const jobs = Array.from({length:140},(_,i)=>({job_id:`job_${i}`,title:i===0?'Senior Software Engineer':i===1?'Senior Data Engineer':`Software Engineer, Platform ${i+1}`,company:i===0?'Telescope':i===1?'Re:Build Manufacturing':'Engineering Company',city:'New York',remote:true,roles:['backend'],firms:['a16z'],seniority:'senior',source:'ats',ats:'Greenhouse',salary:'$160,000–$210,000',salaryMin:160000,salaryMax:210000,posted:new Date(Date.now()-i*60000).toISOString(),url:'https://example.com/job',described:true}));
 jobs[0].domain = 'telescope.example';
 jobs[2].salary = 'USD 221,000–279,500';
-jobs[2].salaryMin = 221000;
-jobs[2].salaryMax = 279500;
+delete jobs[2].salaryMin;
+delete jobs[2].salaryMax;
 let mode='normal',postCalls=0,getCalls=0,postScore=20,lastPost=null;
 let reviewCalls=0,lastReview=null,reviewFailure=false;
 let lastResumePost=null,resumePostCalls=0,resumeDeleteCalls=0,resumeWriteError=false;
