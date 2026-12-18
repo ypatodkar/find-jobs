@@ -133,15 +133,19 @@ export function urlToState(search, dims) {
 export function stateToSearch(search, dims, f, page, view) {
   const p = new URLSearchParams();
   new URLSearchParams(search).forEach((v, k) => { if (!OURS.includes(k) && !dims.some((d) => d.key === k)) p.append(k, v); });
-  for (const d of dims) for (const v of f.selected[d.key] || []) p.append(d.key, v);
-  if (f.query) p.set("q", f.query);
-  if (f.range !== "all") p.set("posted", f.range);
-  if (f.salary !== "all") p.set("salary", f.salary);
-  if (f.sort !== "newest") p.set("sort", f.sort);
-  if (f.hideOpened) p.set("unseen", "1");
-  if (f.hideOpenedCompanies) p.set("unopened", "1");
-  if (view === "grouped") p.set("view", "grouped");
-  if (page > 1) p.set("page", String(page));
+  // In the order they appear in the address bar; anything at its default is left out.
+  const params = [
+    ...dims.flatMap((d) => (f.selected[d.key] || []).map((v) => [d.key, v])),
+    ["q", f.query],
+    ["posted", f.range !== "all" && f.range],
+    ["salary", f.salary !== "all" && f.salary],
+    ["sort", f.sort !== "newest" && f.sort],
+    ["unseen", f.hideOpened && "1"],
+    ["unopened", f.hideOpenedCompanies && "1"],
+    ["view", view === "grouped" && view],
+    ["page", page > 1 && String(page)],
+  ];
+  for (const [k, v] of params) if (v) p.set(k, v);
   const qs = p.toString();
   return qs ? "?" + qs : "";
 }
