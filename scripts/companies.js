@@ -5,7 +5,7 @@ const { BOARDS } = require("../scraper/boards");
 const { detectAts, fetchCompany } = require("../scraper/ats");
 const { resolveCareers } = require("../scraper/careers");
 const { recordSuccess } = require("../scraper/registry-pipeline");
-const { STATE_FILE, SEED_FILE, loadState, atomicJson, withStateLock, observeCompany, atsEntry, domainOf, seedPayload } = require("../scraper/registry");
+const { STATE_FILE, SEED_FILE, loadState, atomicJson, withStateLock, observeCompany, fetchEntry, domainOf, seedPayload } = require("../scraper/registry");
 
 async function main() {
   const [command = "list", url, ...args] = process.argv.slice(2);
@@ -45,7 +45,7 @@ async function main() {
           console.log(`Already tracking ${existing.company}: ${key}`);
           return;
         }
-        const result = await fetchCompany({ ...atsEntry(co), ...candidate, key });
+        const result = await fetchCompany({ ...fetchEntry(co), ...candidate, key });
         if (!result.ok) { errors.push(result.reason); continue; }
         co.key = key; co.ats = candidate.ats; co.slug = candidate.slug; co.careersUrl = candidate.url;
         recordSuccess(co, result, now);

@@ -194,7 +194,7 @@ async function loadState(file = STATE_FILE, { seedFile = SEED_FILE, portfolioSee
   return validateState(state);
 }
 
-function atsEntry(co) { return { ...co, firms: new Set(co.firms) }; }
+function fetchEntry(co) { return { ...co, firms: new Set(co.firms) }; }
 function seedPayload(state) {
   return { version: 1, companies: Object.values(state.companies).sort((a, b) => a.id.localeCompare(b.id)).map((co) => {
     const { id, company, key, ats, slug, firms, sources, meta, careersUrl, firstSeenAt, lastSeenAt, headcount } = co;
@@ -204,5 +204,5 @@ function seedPayload(state) {
 module.exports = {
   DAY, DISCOVERY_INTERVAL, HEADCOUNT_INTERVAL, REPAIR_INTERVAL, STATE_FILE, SEED_FILE, PORTFOLIO_SEED_FILE,
   due, domainOf, emptyState, validateState, readJson, atomicJson, withStateLock,
-  boardKey, findCompany, observeCompany, ingestBoard, compactBoardJobs, seedResults, loadState, atsEntry, seedPayload,
+  boardKey, findCompany, observeCompany, ingestBoard, compactBoardJobs, seedResults, loadState, fetchEntry, seedPayload,
 };
