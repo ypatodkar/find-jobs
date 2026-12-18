@@ -3,7 +3,7 @@ const { scrapeFirm } = require("./scraper");
 const { fetchAll, fetchCompany } = require("./ats");
 const { dedupe, isBlockedCompany, companyCountry, inCountry, matchIndiaCity } = require("./match");
 const { resolveCareers } = require("./careers");
-const { DAY, DISCOVERY_INTERVAL, REPAIR_INTERVAL, due, ingestBoard, findCompany, atsEntry, compactBoardJobs } = require("./registry");
+const { DAY, DISCOVERY_INTERVAL, REPAIR_INTERVAL, due, ingestBoard, findCompany, fetchEntry, compactBoardJobs } = require("./registry");
 const { INDIA_PORTFOLIOS, isIndianFirm } = require("./india");
 const { homepageOrigin, postingHomepage } = require("./homepage");
 const { discoverPortfolios } = require("./portfolio");
@@ -19,11 +19,11 @@ for (const file of ["./ats", "./match", "./salary", "./boards", "./id", "./spons
 const parserVersion = parserHash.digest("hex");
 
 // An older scraper can replace these fields while preserving an unknown atsCache.
-function snapshotHash(co) {
+function savedRowsHash(co) {
   return createHash("sha256").update(JSON.stringify([co.lastJobs, co.locationMix, co.ambiguousPayUrls])).digest("hex");
 }
 
-function boardRequest(co, boards, now, fallbackJobs) {
+function conditionalRequest(co, boards, now, fallbackJobs) {
   const countries = indianOnly(co, boards) ? ["IN"] : undefined;
   // VC snapshots can supply pay for rows whose ATS posting omits it.
   const pay = fallbackJobs.map((j) => [j.job_id, j.url, j.country, j.city, j.salaryMin, j.salaryMax, j.salary]);
@@ -33,8 +33,8 @@ function boardRequest(co, boards, now, fallbackJobs) {
   const cache = co.atsCache;
   const age = Date.parse(now) - Date.parse(cache?.fetchedAt);
   const eligible = cache?.version === cacheVersion && age >= 0 && age < 7 * DAY;
-  const etag = eligible && cache.snapshotHash === snapshotHash(co) ? cache.etag : null;
-  return { ...atsEntry(co), countries, cacheVersion, etag };
+  const etag = eligible && cache.snapshotHash === savedRowsHash(co) ? cache.etag : null;
+  return { ...fetchEntry(co), countries, cacheVersion, etag };
 }
 
 async function bounded(items, concurrency, work) {
@@ -64,8 +64,8 @@ function hqOf(co, boards) {
 const indianOnly = (co, boards) => co.firms.length > 0 && co.firms.every((id) => isIndianFirm(id, boards));
 
 // A VC hash identifies a title and city, not an individual posting.
-const stablePostingId = (job) => job.job_id && !job.job_id.includes("_vc_") ? job.job_id : null;
-function payKey(job, identity) {
+const atsPostingId = (job) => job.job_id && !job.job_id.includes("_vc_") ? job.job_id : null;
+function payIdentity(job, identity) {
   // Older compact snapshots kept the normalized city but dropped its country.
   const country = job.country || (matchIndiaCity([job.city]) ? "IN" : "US");
   return identity && JSON.stringify([identity, country, job.city]);
@@ -76,7 +76,7 @@ function recordSuccess(co, result, now, previousJobs = co.lastJobs) {
   const owners = new Map(), ambiguous = new Set(co.ambiguousPayUrls || []);
   const currentUrls = new Set();
   function observeUrl(job) {
-    const url = payKey(job, job.url), id = stablePostingId(job);
+    const url = payIdentity(job, job.url), id = atsPostingId(job);
     if (url && id) {
       if (owners.has(url) && owners.get(url) !== id) ambiguous.add(url);
       owners.set(url, id);
@@ -86,7 +86,7 @@ function recordSuccess(co, result, now, previousJobs = co.lastJobs) {
   for (const job of previousJobs) {
     const url = observeUrl(job);
     if (!job.salary && !job.salaryMin && !job.salaryMax) continue;
-    const id = payKey(job, stablePostingId(job));
+    const id = payIdentity(job, atsPostingId(job));
     if (id && !byId.has(id)) byId.set(id, job);
     if (url && !byUrl.has(url)) byUrl.set(url, job);
   }
@@ -100,8 +100,8 @@ function recordSuccess(co, result, now, previousJobs = co.lastJobs) {
   co.lastJobs = result.jobs.map((posting) => {
     const job = { ...posting, employerHomepage: postingHomepage(posting) };
     if (job.salary || job.salaryMin || job.salaryMax) return job;
-    const url = payKey(job, job.url);
-    const old = byId.get(payKey(job, stablePostingId(job))) ||
+    const url = payIdentity(job, job.url);
+    const old = byId.get(payIdentity(job, atsPostingId(job))) ||
       (!ambiguous.has(url) && byUrl.get(url));
     if (!old || (job.country === "IN" && !/\bINR\b|₹/.test(old.salary || ""))) return job;
     return { ...job, salaryMin: old.salaryMin, salaryMax: old.salaryMax, salary: old.salary };
@@ -109,12 +109,12 @@ function recordSuccess(co, result, now, previousJobs = co.lastJobs) {
   if (result.mix) co.locationMix = result.mix;
   // Repair and manual imports also replace the saved rows and invalidate prior tags.
   co.atsCache = result.etag && result.cacheVersion ? {
-    version: result.cacheVersion, etag: result.etag, fetchedAt: now, snapshotHash: snapshotHash(co),
+    version: result.cacheVersion, etag: result.etag, fetchedAt: now, snapshotHash: savedRowsHash(co),
   } : null;
-  markVerified(co, now);
+  recordVerification(co, now);
 }
 
-function markVerified(co, now) {
+function recordVerification(co, now) {
   co.lastSuccessAt = now;
   co.lastAtsSuccessAt = now;
   co.lastAttemptAt = now;
@@ -213,14 +213,14 @@ async function refreshRegistry(state, onEvent = () => {}, options = {}) {
   const repair = { attempted: 0, resolved: 0, errors: [] };
   if (!options.discoveryOnly) {
     const companies = Object.values(state.companies).filter(eligible);
-    const entries = companies.filter((co) => co.key).map((co) => boardRequest(co, boards, now, fallback.get(co.id) || []));
+    const entries = companies.filter((co) => co.key).map((co) => conditionalRequest(co, boards, now, fallback.get(co.id) || []));
     onEvent("phase", { phase: "ats", companies: entries.length });
     const fetched = await fetchBoards(entries, (p) => onEvent("progress", { phase: "ats", ...p }));
     for (const co of companies.filter((c) => c.key)) {
       const result = fetched.get(co.key);
       co.lastAttemptAt = now;
       if (result?.ok && result.notModified && result.etag && result.etag === co.atsCache?.etag && result.cacheVersion === co.atsCache.version) {
-        markVerified(co, now);
+        recordVerification(co, now);
         unchanged++;
       } else if (result?.ok && Array.isArray(result.jobs)) recordSuccess(co, result, now, [...(fallback.get(co.id) || []), ...co.lastJobs]);
       else {
@@ -246,7 +246,7 @@ async function refreshRegistry(state, onEvent = () => {}, options = {}) {
         for (const candidate of found.candidates || []) {
           const key = `${candidate.ats}:${candidate.slug}`;
           if (co.key === key) continue; // already attempted above
-          const result = await fetchOne({ ...atsEntry(co), ...candidate, key });
+          const result = await fetchOne({ ...fetchEntry(co), ...candidate, key });
           if (!result.ok || !Array.isArray(result.jobs)) { reason = result.reason || "Invalid replacement board response"; continue; }
           // Another repair may have claimed this key or merged this company during the fetch.
           // Read the current registry and commit the claim without yielding.
