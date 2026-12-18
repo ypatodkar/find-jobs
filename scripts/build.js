@@ -34,11 +34,15 @@ const PAGES = ["index.html", "in.html", "firm.html", "firms.html", "about.html",
 // Content-hashed by Vite, so a file under assets/ never changes under the same URL.
 const HEADERS = "/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n";
 
+// The pages treat a missing field as empty, so nulls and empty strings are not published.
+const withoutEmpty = (key, value) => (value === null || value === "" ? undefined : value);
+
 async function writeJson(rel, body) {
   const full = path.join(DIST, rel);
   await fsp.mkdir(path.dirname(full), { recursive: true });
-  await fsp.writeFile(full, JSON.stringify(body));
-  return Buffer.byteLength(JSON.stringify(body));
+  const text = JSON.stringify(body, withoutEmpty);
+  await fsp.writeFile(full, text);
+  return Buffer.byteLength(text);
 }
 
 async function main() {
