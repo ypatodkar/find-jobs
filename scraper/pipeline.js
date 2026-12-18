@@ -153,12 +153,16 @@ function publicJob(job, described) {
  */
 function mergeJobs(data) {
   const merged = new Map();
+  // The same rows by the posting they link to: two boards can file one opening under
+  // different city names, which the company, title and city key alone lists twice.
+  const byPosting = new Map();
   const sources = [...Object.entries(data.firms || {}), [null, { status: "ok", jobs: data.directJobs || [] }]];
   for (const [firmId, r] of sources) {
     if (r.status !== "ok") continue;
     for (const j of r.jobs || []) {
       const key = `${j.company}|${j.title}|${j.city}`.toLowerCase();
-      const existing = merged.get(key);
+      const posting = j.url ? `${j.company}|${j.title}|${j.url}`.toLowerCase() : null;
+      const existing = merged.get(key) || byPosting.get(posting);
       if (existing) {
         if (firmId && !existing.firms.includes(firmId)) existing.firms.push(firmId);
         // Prefer a live ATS record over a VC-board one.
@@ -166,7 +170,9 @@ function mergeJobs(data) {
           Object.assign(existing, j, { firms: existing.firms, domain: j.domain, employerHomepage: j.employerHomepage });
         }
       } else {
-        merged.set(key, { ...j, firms: firmId ? [firmId] : [] });
+        const row = { ...j, firms: firmId ? [firmId] : [] };
+        merged.set(key, row);
+        if (posting) byPosting.set(posting, row);
       }
     }
   }
