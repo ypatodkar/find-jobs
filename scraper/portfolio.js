@@ -247,7 +247,7 @@ async function discoverPortfolios(state, options = {}) {
     (due(p.firms[id]?.lastDiscoveryAt, PORTFOLIO_INTERVAL, now) && due(p.firms[id]?.lastAttemptAt, DAY, now)));
   onEvent("phase", { phase: "portfolios", firms: dueFirms.length });
   await pool(dueFirms, 4, async (id) => {
-    const prior = p.firms[id] || {};
+    const record = { ...p.firms[id], lastDiscoveryAt: now, lastAttemptAt: now };
     try {
       const companies = await extract(firms[id]);
       for (const c of companies) {
@@ -256,10 +256,10 @@ async function discoverPortfolios(state, options = {}) {
         if (!site.name && c.name) site.name = c.name;
         site.lastSeenAt = now;
       }
-      p.firms[id] = { lastDiscoveryAt: now, lastAttemptAt: now, lastError: null, companies: companies.length };
+      p.firms[id] = { ...record, lastError: null, companies: companies.length };
       summary.firms++;
     } catch (err) {
-      p.firms[id] = { ...prior, lastAttemptAt: now, lastError: err.message };
+      p.firms[id] = { ...record, lastError: err.message };
       summary.firmErrors.push({ firmId: id, reason: err.message });
     }
     onEvent("progress", { phase: "portfolios", firmId: id, count: p.firms[id].companies ?? 0, error: p.firms[id].lastError });
