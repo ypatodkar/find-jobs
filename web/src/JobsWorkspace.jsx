@@ -33,7 +33,7 @@ import SelectMenu from "./components/SelectMenu.jsx";
 import { ResumeSignInDialog } from "./components/Account.jsx";
 import "./lib/track.js";
 import { JOBS_PER_PAGE, sortJobs } from "./lib/jobs.js";
-import { DATE_RANGES, SALARY_FLOORS, countsFor, dimensions, emptyFilters, filterJobs, sameFilters } from "./lib/filters.js";
+import { ADDED_RANGES, DATE_RANGES, SALARY_FLOORS, countsFor, dimensions, emptyFilters, filterJobs, sameFilters } from "./lib/filters.js";
 import { COMPANIES_PER_PAGE, buildGroups } from "./lib/groups.js";
 import { decode } from "./lib/presets.js";
 import { useFilterState } from "./lib/useFilterState.js";
@@ -45,6 +45,7 @@ import { firmLabel } from "./data.js";
 const SORTS = [
   { value: "newest", label: "Newest first" },
   { value: "oldest", label: "Oldest first" },
+  { value: "added", label: "Recently added" },
   { value: "salary", label: "Highest salary" },
   { value: "count", label: "Most roles" },
   { value: "company", label: "Company A–Z" },
@@ -157,6 +158,7 @@ export default function JobsWorkspace({ jobs, preview = null, showFirms = false,
     labelFor: (key, v) => (dims.find((d) => d.key === key) || { labelFor: (x) => x }).labelFor(v),
     salaryLabel: (k) => (SALARY_FLOORS.find((s) => s.k === k) || {}).label || k,
     rangeLabel: (k) => (DATE_RANGES.find((r) => r.k === k) || {}).label || k,
+    addedLabel: (k) => (ADDED_RANGES.find((r) => r.k === k) || {}).label || k,
     contextLabel,
   }), [dims, contextLabel]);
 

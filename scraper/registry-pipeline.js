@@ -114,6 +114,25 @@ function recordSuccess(co, result, now, previousJobs = co.lastJobs) {
   markVerified(co, now);
 }
 
+/**
+ * When each of a company's open roles was first listed here, by job id. The roles found on
+ * the first reading of a company go by their posting date instead, so a newly tracked
+ * company does not fill the list of recently added roles. A closed role is forgotten,
+ * and counts as new if it opens again.
+ */
+function trackAdded(co, now) {
+  const known = co.addedAt;
+  const added = {};
+  for (const job of co.lastJobs) {
+    if (!job.job_id) continue;
+    added[job.job_id] = known ? known[job.job_id] || now : job.posted || now;
+  }
+  // What a VC board lists is only part of a company's own board: until that has been
+  // read, the rest of its roles would look new.
+  if (!co.key || co.lastAtsSuccessAt) co.addedAt = added;
+  return added;
+}
+
 function markVerified(co, now) {
   co.lastSuccessAt = now;
   co.lastAtsSuccessAt = now;
@@ -300,11 +319,12 @@ async function refreshRegistry(state, onEvent = () => {}, options = {}) {
   const active = Object.values(state.companies).filter(eligible);
   for (const co of active) {
     const hq = hqOf(co, boards);
+    const added = trackAdded(co, now);
     // inCountry again here, for rows a board snapshot or an older run saved.
     const jobs = co.lastJobs.map((j) => {
       const lastVerifiedAt = j.lastVerifiedAt || co.lastSuccessAt;
       const stale = !!(j.stale || co.lastError) || due(lastVerifiedAt, DAY, now);
-      return inCountry({ ...j, ...co.meta, domain: j.domain, company: co.company, hq, lastVerifiedAt, stale });
+      return inCountry({ ...j, ...co.meta, domain: j.domain, company: co.company, hq, lastVerifiedAt, stale, added: added[j.job_id] });
     });
     const firms = co.firms.filter((id) => results.firms[id]);
     if (!firms.length) results.directJobs.push(...jobs);

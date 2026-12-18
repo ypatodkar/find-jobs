@@ -15,7 +15,7 @@ import FilterPicker from "./FilterPicker.jsx";
 import SelectMenu from "./SelectMenu.jsx";
 import SavedFilters from "./SavedFilters.jsx";
 import Viewed from "./Viewed.jsx";
-import { DATE_RANGES, SALARY_FLOORS, activeCount, advancedCount } from "../lib/filters.js";
+import { ADDED_RANGES, DATE_RANGES, SALARY_FLOORS, activeCount, advancedCount } from "../lib/filters.js";
 import { CONTAINER } from "@/lib/layout.js";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
@@ -233,6 +233,8 @@ export default function Filters({ dims, filters, countsFor, onChange, onReset, c
       {dims.filter((d) => d.group === "advanced").map((d) => picker(d, "w-full"))}
       <SelectMenu id="date-select" label="Filter by date posted" placeholder="Posted" placeholderValue="all" size={big} className="w-full"
         options={DATE_RANGES.map((r) => ({ value: r.k, label: r.label }))} value={filters.range} onChange={(v) => set({ range: v })} />
+      <SelectMenu id="added-select" label="Filter by date added" placeholder="Added" placeholderValue="all" size={big} className="w-full"
+        options={ADDED_RANGES.map((r) => ({ value: r.k, label: r.label }))} value={filters.added} onChange={(v) => set({ added: v })} />
       {showSalary ? (
         <SelectMenu id="salary-select" label="Filter by minimum salary" placeholder="Salary" placeholderValue="all" size={big} className="w-full"
           options={SALARY_FLOORS.map((s) => ({ value: s.k, label: s.label }))} value={filters.salary} onChange={(v) => set({ salary: v })} />

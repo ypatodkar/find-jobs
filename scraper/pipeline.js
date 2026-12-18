@@ -182,17 +182,18 @@ function allJobsPayload(data, described, country = "US") {
 }
 
 // The job list in two pieces, so the first screen does not wait for all of it: the
-// newest share of roles by posting time (ties kept together), enough to draw page 1 of
-// "Newest first", and the rest. The company table is shared: the newest piece carries
-// the companies its roles use, the rest only those not sent already, under the same
-// indexes, so the page joins the two into the list all-jobs.json gives. Both carry
-// `version` (the scrape's time), so the page can tell two pieces from different
-// deploys apart, which a browser cache could otherwise hand it.
+// newest share of roles by when they were added, or posted where that is not known (ties
+// kept together), enough to draw page 1 of "Newest first", and the rest. The company
+// table is shared: the newest piece carries the companies its roles use, the rest only
+// those not sent already, under the same indexes, so the page joins the two into the
+// list all-jobs.json gives. Both carry `version` (the scrape's time), so the page can
+// tell two pieces from different deploys apart, which a browser cache could otherwise
+// hand it.
 const RECENT_SHARE = 0.1;
 
 function splitJobsPayload(payload, { share = RECENT_SHARE, version = null } = {}) {
   const { companyFields, companies, jobs } = payload;
-  const time = (j) => Date.parse(j.posted) || 0;
+  const time = (j) => Date.parse(j.added || j.posted) || 0;
   const times = jobs.map(time).sort((a, b) => b - a);
   const cutoff = times.length ? times[Math.max(0, Math.ceil(times.length * share) - 1)] : 0;
   const isRecent = (j) => cutoff > 0 && time(j) >= cutoff;

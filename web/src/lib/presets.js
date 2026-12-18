@@ -105,6 +105,7 @@ export function same(a, b) {
   if (!a || !b) return false;
   if ((a.query || "").trim() !== (b.query || "").trim()) return false;
   if (a.range !== b.range || a.salary !== b.salary || a.sort !== b.sort) return false;
+  if ((a.added || "all") !== (b.added || "all")) return false; // older saved filters have none
   const keys = (x) => Object.keys(x.selected || {}).filter((k) => (x.selected[k] || []).length);
   const ka = keys(a), kb = keys(b);
   if (ka.length !== kb.length) return false;
@@ -117,9 +118,9 @@ export function same(a, b) {
 // A suggested name: one thing, most specific first — the search, then company,
 // investor, role, level, industry, city, size, stage; then pay, date, order, context.
 const NAME_ORDER = ["company", "firm", "role", "seniority", "career", "industry", "city", "size", "stage"];
-const SORT_NAMES = { count: "Most roles", company: "Company A–Z", title: "Title A–Z", salary: "Highest salary", oldest: "Oldest roles" };
+const SORT_NAMES = { added: "Recently added", count: "Most roles", company: "Company A–Z", title: "Title A–Z", salary: "Highest salary", oldest: "Oldest roles" };
 
-export function describe(filters, { labelFor, salaryLabel, rangeLabel, contextLabel }) {
+export function describe(filters, { labelFor, salaryLabel, rangeLabel, addedLabel, contextLabel }) {
   const q = (filters.query || "").trim();
   if (q) return clip(q);
   for (const key of NAME_ORDER) {
@@ -130,6 +131,7 @@ export function describe(filters, { labelFor, salaryLabel, rangeLabel, contextLa
   }
   if (filters.salary && filters.salary !== "all") return clip(salaryLabel(filters.salary));
   if (filters.range && filters.range !== "all") return clip(rangeLabel(filters.range));
+  if (filters.added && filters.added !== "all") return clip(`Added: ${addedLabel(filters.added)}`);
   const mode = SORT_NAMES[filters.sort] || "";
   const context = contextLabel ? String(contextLabel).trim() : "";
   if (context && mode) return clip(`${context} · ${mode}`);
