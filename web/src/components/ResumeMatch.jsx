@@ -240,6 +240,7 @@ export default function ResumeMatch({ job, paneRef, description }) {
 
   const [s, setS] = useState({
     busy: "loading", message: null, loaded: false, signedOut: false,
+    scored: null, // the resume whose score is drawn, once one has been picked here
     breakdownOpen: false, breakdownFilter: "all", expanded: new Set(),
     showToolbar: false, unlockError: null, pending: new Set(), reviewErrors: new Map(), tick: 0,
   });
@@ -265,7 +266,7 @@ export default function ResumeMatch({ job, paneRef, description }) {
 
   const hasDescription = description.ready ? description.hasText : null;
   const current = activeId();
-  const stored = () => { const id = activeId(); return id ? cache.scores.get(key(id, job.job_id)) : undefined; };
+  const stored = () => { const id = sRef.current.scored || activeId(); return id ? cache.scores.get(key(id, job.job_id)) : undefined; };
   const hitNow = () => { const st = sRef.current; return !st.signedOut && (!st.busy || st.busy === "checking") ? stored() : null; };
   const result = !s.signedOut && (!s.busy || s.busy === "checking") ? stored() : null;
   const body = () => document.getElementById("detail-body");
@@ -273,7 +274,7 @@ export default function ResumeMatch({ job, paneRef, description }) {
   // ---- loading the account's resumes and this job's stored score ----
   async function start() {
     const version = ++revision.current;
-    update({ busy: "loading", message: null, loaded: false, breakdownOpen: false, breakdownFilter: "all", expanded: new Set() });
+    update({ busy: "loading", message: null, loaded: false, scored: null, breakdownOpen: false, breakdownFilter: "all", expanded: new Set() });
     if (!ready) return; // the effect runs again once sign-in has answered
     if (!account) { update({ busy: null, signedOut: true }); return; }
     const patch = { signedOut: false };
@@ -298,7 +299,7 @@ export default function ResumeMatch({ job, paneRef, description }) {
   async function upload(file) {
     if (signedOutNow()) { requestResumeSignIn(); return; }
     const version = ++revision.current, identity = cache.accountVersion;
-    update({ busy: "reading", message: null, breakdownOpen: false, breakdownFilter: "all", expanded: new Set() });
+    update({ busy: "reading", message: null, scored: null, breakdownOpen: false, breakdownFilter: "all", expanded: new Set() });
     let uploaded = false;
     const patch = {};
     try {
@@ -323,7 +324,7 @@ export default function ResumeMatch({ job, paneRef, description }) {
     if (!id || sRef.current.busy) return;
     const version = ++revision.current, identity = cache.accountVersion, again = !!stored();
     const restoreFocus = !!host.current && host.current.contains(document.activeElement);
-    update({ busy: "checking", message: null });
+    update({ busy: "checking", message: null, scored: null });
     const patch = {};
     try {
       const r = await call("/match", json("POST", { resume_id: id, job_id: job.job_id, title: job.title, force: again }));
@@ -367,7 +368,7 @@ export default function ResumeMatch({ job, paneRef, description }) {
     const r = cache.items.find((x) => x.id === id);
     if (!r || !window.confirm(`Remove “${r.label}”?`)) return;
     const version = ++revision.current, identity = cache.accountVersion;
-    update({ busy: "removing", message: null, breakdownOpen: false, breakdownFilter: "all", expanded: new Set() });
+    update({ busy: "removing", message: null, scored: null, breakdownOpen: false, breakdownFilter: "all", expanded: new Set() });
     const patch = {};
     try {
       await deleteResume(id);
@@ -378,16 +379,17 @@ export default function ResumeMatch({ job, paneRef, description }) {
     update({ ...patch, busy: null });
   }
 
+  // The dropdown stays usable while a score loads, so a resume picked by mistake can be
+  // changed at once instead of after its answer.
   async function chooseResume(id) {
-    if (sRef.current.busy || !cache.items.some((r) => r.id === id)) return;
-    const version = ++revision.current;
+    const { busy } = sRef.current;
+    if ((busy && busy !== "loading") || !cache.items.some((r) => r.id === id)) return;
     setActive(id);
     update({ busy: cache.scores.has(key(id, job.job_id)) ? null : "loading", message: null, breakdownOpen: false, breakdownFilter: "all", expanded: new Set() });
     const patch = {};
-    try { await fetchStored(id, job.job_id); } catch (err) { if (version === revision.current) patch.message = { kind: "error", text: err.message }; }
-    if (version !== revision.current) return;
+    try { await fetchStored(id, job.job_id); } catch (err) { patch.message = { kind: "error", text: err.message }; }
     focusAfter.current = { selector: ".select-picker > summary" };
-    update({ ...patch, busy: null });
+    update({ ...patch, busy: null, scored: id });
   }
 
   const addAnother = () => { if (signedOutNow()) requestResumeSignIn(); else input.current?.click(); };
@@ -495,7 +497,7 @@ export default function ResumeMatch({ job, paneRef, description }) {
   const rows = ranked(findings(result));
   const hasBreakdown = !!(result && Array.isArray(result.findings));
   const canCheck = s.loaded && !s.signedOut && cache.items.length && hasDescription !== false && !busy;
-  const picker = <ResumePicker selected={current} disabled={!!busy} onChoose={chooseResume} onRemove={remove} onAdd={addAnother} />;
+  const picker = <ResumePicker selected={current} disabled={!!busy && !(busy === "loading" && s.loaded)} onChoose={chooseResume} onRemove={remove} onAdd={addAnother} />;
   // Analyze is the card's one primary action; once there is a score, Reanalyze steps
   // back to an outline button beside the dropdown.
   const action = (
