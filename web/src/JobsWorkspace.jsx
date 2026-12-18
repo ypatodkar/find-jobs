@@ -9,7 +9,7 @@
 // rest is still on its way (lib/jobs.js loadJobsInPieces). It draws the default view
 // only, page 1 of "Newest first" with no filters, which the newest piece gets exactly
 // right; anything else waits for the whole list. Filter counts and the "N opened" notes
-// wait too, rather than counting a tenth of the roles.
+// wait too, rather than counting a fraction of the roles.
 //
 // Rendered full width: the filter toolbar is a full-bleed sticky bar, and the intro and
 // the results each sit in CONTAINER, so their edges line up with the header's. From
