@@ -62,15 +62,14 @@ export function normalize(f) {
 export const sameFilters = (a, b) => JSON.stringify(normalize(a)) === JSON.stringify(normalize(b));
 
 /**
- * The jobs that pass every filter. `skip` leaves one filter out, so that filter's own
- * dropdown can list what is still reachable under all the others. `seen` is the set
- * of opened job ids, `openedCompanies` the companies with any opened role.
+ * The jobs that pass every filter. `seen` is the set of opened job ids,
+ * `openedCompanies` the companies with any opened role.
  */
-export function filterJobs(jobs, f, dims, { skip = null, seen = null, openedCompanies = null } = {}) {
+export function filterJobs(jobs, f, dims, { seen = null, openedCompanies = null } = {}) {
   const q = f.query.trim().toLowerCase();
   const range = DATE_RANGES.find((r) => r.k === f.range);
   const floor = SALARY_FLOORS.find((s) => s.k === f.salary);
-  const active = dims.filter((d) => d.key !== skip && f.selected[d.key] && f.selected[d.key].length)
+  const active = dims.filter((d) => f.selected[d.key] && f.selected[d.key].length)
     .map((d) => ({ d, set: new Set(f.selected[d.key]) }));
   return jobs.filter((j) => {
     for (const { d, set } of active) {
@@ -89,10 +88,10 @@ export function filterJobs(jobs, f, dims, { skip = null, seen = null, openedComp
   });
 }
 
-/** How many roles each value of `d` would show under every other active filter. */
-export function countsFor(jobs, f, d, dims, opts) {
+/** How many of the filtered roles have each value of `d`. */
+export function countsFor(results, d) {
   const m = new Map();
-  for (const j of filterJobs(jobs, f, dims, { ...opts, skip: d.key })) for (const v of d.values(j)) if (v) m.set(v, (m.get(v) || 0) + 1);
+  for (const j of results) for (const v of d.values(j)) if (v) m.set(v, (m.get(v) || 0) + 1);
   return m;
 }
 

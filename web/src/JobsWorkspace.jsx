@@ -478,7 +478,7 @@ export default function JobsWorkspace({ jobs, preview = null, showFirms = false,
     <>
       {jobs || preview ? (
         <Filters dims={dims} filters={filters} onChange={setFilters} onReset={reset} canUndo={canUndo} onUndo={undo}
-          total={roleCount} naming={naming} countsFor={(d) => (jobs ? countsFor(jobs, filters, d, dims, filterOpts) : null)} showSalary={country === "US"}
+          total={roleCount} naming={naming} countsFor={(d) => (jobs ? countsFor(results, d) : null)} showSalary={country === "US"}
           history={{ jobs, seen: seenMap }} />
       ) : (
         // The toolbar's place while the jobs load (its filters count them). It copies both
