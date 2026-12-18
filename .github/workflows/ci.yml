@@ -2,7 +2,7 @@ name: CI
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, integration/split-feed]
   push:
     branches: [main]
   workflow_dispatch:
