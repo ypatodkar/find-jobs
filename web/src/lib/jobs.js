@@ -104,7 +104,7 @@ async function getJson(path, init) {
 
 /**
  * Every US role, in two pieces requested together (scraper/pipeline.js
- * splitJobsPayload): the newest tenth, handed to `onRecent` as soon as it lands with
+ * splitJobsPayload): the newest 15%, handed to `onRecent` as soon as it lands with
  * the whole list's totals, so the first page can be drawn; then everything. Where the
  * pieces are not published, the whole list is read in one go.
  */

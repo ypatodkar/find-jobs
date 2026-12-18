@@ -188,7 +188,7 @@ function allJobsPayload(data, described, country = "US") {
 // indexes, so the page joins the two into the list all-jobs.json gives. Both carry
 // `version` (the scrape's time), so the page can tell two pieces from different
 // deploys apart, which a browser cache could otherwise hand it.
-const RECENT_SHARE = 0.1;
+const RECENT_SHARE = 0.15;
 
 function splitJobsPayload(payload, { share = RECENT_SHARE, version = null } = {}) {
   const { companyFields, companies, jobs } = payload;
