@@ -1,5 +1,7 @@
 // The Companies tab: the same filtered roles, one card per company.
 
+import { topPay } from "./jobs.js";
+
 export const COMPANIES_PER_PAGE = 40;
 const MONOGRAM_TINTS = 6;
 
@@ -39,7 +41,7 @@ export function buildGroups(jobs, sort) {
     if (t > g.newest) g.newest = t;
     if (t && t < g.oldest) g.oldest = t;
     if (j.title.localeCompare(g.titleFirst) < 0) g.titleFirst = j.title;
-    const pay = j.salaryMax || j.salaryMin || 0;
+    const pay = topPay(j);
     if (pay > g.payMax) g.payMax = pay;
     if (!g.size && j.size) g.size = j.size;
     if (!g.stage && j.stage) g.stage = j.stage;
