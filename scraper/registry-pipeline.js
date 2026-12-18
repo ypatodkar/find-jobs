@@ -220,7 +220,9 @@ async function refreshRegistry(state, onEvent = () => {}, options = {}) {
       const result = fetched.get(co.key);
       co.lastAttemptAt = now;
       if (result?.ok && result.notModified && result.etag && result.etag === co.atsCache?.etag && result.cacheVersion === co.atsCache.version) {
-        markVerified(co, now);
+        // Nothing about the board is new, so a stamp from the last day still stands.
+        if (due(co.lastSuccessAt, DAY, now)) markVerified(co, now);
+        else { co.consecutiveFailures = 0; co.lastError = null; }
         unchanged++;
       } else if (result?.ok && Array.isArray(result.jobs)) recordSuccess(co, result, now, [...(fallback.get(co.id) || []), ...co.lastJobs]);
       else {
