@@ -54,6 +54,10 @@ const CITIZENSHIP = [
   /\b(?:active|current)\s+(?:secret|top secret|ts\/sci|security)\s+clearance\b[^.!?]{0,40}\brequired\b/i,
 ];
 
+// An offer in so many words. Read before the refusals: a posting that offers sponsorship
+// for its own role often carries a line refusing it for interns or contractors too.
+const OFFER = /\boffer(?:s|ing)?\s+(?:full\s+)?(?:visa|immigration|h[-\s]?1b)\s+(?:visa\s+)?sponsorship\b/i;
+
 const NEGATIVE = [
   // Up to two words of slack before the verb: "we cannot currently sponsor" and
   // "we do not at this time sponsor" are both common and both missed by \s+sponsor.
@@ -119,6 +123,8 @@ function classifySponsorship(value) {
     const genericOpt = types.indexOf("OPT");
     if (genericOpt >= 0) types.splice(genericOpt, 1);
   }
+  const offer = OFFER.exec(text);
+  if (offer) return { status: "yes", evidence: excerpt(text, offer), types };
   for (const pattern of NEGATIVE) {
     const match = pattern.exec(text);
     if (match) return { status: "no", evidence: excerpt(text, match), types };

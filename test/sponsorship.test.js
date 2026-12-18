@@ -80,6 +80,12 @@ test("an explicit offer outranks a clearance mentioned elsewhere", () => {
   assert.equal(r.status, "yes");
 });
 
+test("an offer for the role outranks a refusal for interns or contractors", () => {
+  const r = classifySponsorship("We offer visa sponsorship for this role. We cannot sponsor internship applicants.");
+  assert.equal(r.status, "yes");
+  assert.match(r.evidence, /offer visa sponsorship/);
+});
+
 test("E-Verify is not a sponsorship signal", () => {
   assert.equal(classifySponsorship("Headway participates in E-Verify.").status, "unknown");
   assert.equal(classifySponsorship("Carta uses E-Verify in the United States for employment authorization.").status, "unknown");
