@@ -86,7 +86,7 @@ function createAccountStore(pool) {
     await q(client,
       `INSERT INTO account_seen (account_id, job_id, ts)
          SELECT $1, j, t FROM unnest($2::text[], $3::bigint[]) AS u(j, t)
-       ON CONFLICT (account_id, job_id) DO UPDATE SET ts = LEAST(account_seen.ts, EXCLUDED.ts)`,
+       ON CONFLICT (account_id, job_id) DO UPDATE SET ts = GREATEST(account_seen.ts, EXCLUDED.ts)`,
       [accountId, entries.map((e) => e[0]), entries.map((e) => e[1])]);
     // Oldest first out, as the browser does, so the table cannot grow without bound.
     await q(client,
@@ -162,7 +162,7 @@ function createAccountStore(pool) {
           }
         }
 
-        // Merge what this browser held: opened jobs are a union keeping the earliest
+        // Merge what this browser held: opened jobs are a union keeping the latest
         // time; saved filters keep the account's copy of any id both have.
         await addSeen(client, account.id, cleanSeen(local.seen));
         if (Array.isArray(local.filters) && local.filters.length) {
