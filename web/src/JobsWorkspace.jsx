@@ -193,7 +193,7 @@ export default function JobsWorkspace({ jobs, preview = null, showFirms = false,
   const perPage = view === "grouped" ? COMPANIES_PER_PAGE : JOBS_PER_PAGE;
   const total = view === "grouped" ? groups.length : roleCount;
   const pageCount = Math.max(1, Math.ceil(total / perPage));
-  const current = Math.min(page, pageCount);
+  const current = page; // settle() below clamps the page a link asks for
   const start = (current - 1) * perPage;
   const visibleJobs = view === "flat" ? sorted.slice(start, start + perPage) : [];
   const visibleGroups = view === "grouped" ? groups.slice(start, start + perPage) : [];

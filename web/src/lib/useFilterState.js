@@ -3,6 +3,7 @@
 //   - The URL describes the view, so a filtered list survives a reload and can be
 //     shared. Filters and sort replace the current history entry (refining one view);
 //     page and tab push one (navigation), so Back steps through those.
+//   - Refining the view or changing its order keeps the page being read.
 //   - Undo steps back through filter changes; a burst of typing in the search box is
 //     one step, not one per key. Arriving via Back is not a change to undo.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -41,7 +42,6 @@ export function useFilterState(dims) {
     }
     setCanUndo(stack.length > 0);
     setFiltersState(next);
-    setPageState(1);
   }, []);
 
   const undo = useCallback(() => {
