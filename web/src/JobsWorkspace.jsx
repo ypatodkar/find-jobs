@@ -176,14 +176,9 @@ export default function JobsWorkspace({ jobs, preview = null, showFirms = false,
   const data = jobs || (usePreview ? preview.jobs : null);
   const partial = !jobs && !!data;
 
-  // Sorted once per order, then filtered: the sort (it parses dates on every comparison)
-  // was most of the work, and running it per keystroke blocked typing for 150-450 ms on
-  // a slow CPU. filter() keeps the order, so the result is the same, except for "Most
-  // roles", which ranks companies by their count among the matches and so still sorts
-  // after the filter.
-  const ordered = useMemo(() => (data && filters.sort !== "count" ? sortJobs(data, filters.sort) : data), [data, filters.sort]);
-  const results = useMemo(() => (ordered ? filterJobs(ordered, filters, dims, filterOpts) : []), [ordered, filters, dims, seen, openedCompanies]); // eslint-disable-line react-hooks/exhaustive-deps
-  const sorted = useMemo(() => (filters.sort === "count" ? sortJobs(results, "count") : results), [results, filters.sort]);
+  // The filtered list in its chosen order. Every order goes the same way round, "Most
+  // roles" included, which ranks companies by their count among the matches.
+  const sorted = useMemo(() => (data ? sortJobs(filterJobs(data, filters, dims, filterOpts), filters.sort) : []), [data, filters, dims, seen, openedCompanies]); // eslint-disable-line react-hooks/exhaustive-deps
   const groups = useMemo(() => (view === "grouped" ? buildGroups(sorted, filters.sort) : []), [view, sorted, filters.sort]);
   const companyCount = useMemo(() => new Set(sorted.map((j) => j.company)).size, [sorted]);
   // Totals of the whole list, which the preview carries.
