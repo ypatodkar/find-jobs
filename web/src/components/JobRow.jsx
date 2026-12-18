@@ -6,11 +6,12 @@
 // A card on the page: hover lifts it, and the selected one keeps its paper with an ink
 // outline (DESIGN.md).
 // A role this browser has opened before (lib/seen.js) keeps a muted title and an
-// "Opened" badge, so a second pass through the list skips what has been read.
+// "Opened" badge, so a second pass through the list skips what has been read. One that
+// joined the list today, and has not been opened, is marked "New".
 import { EyeIcon, MapPinIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
-import { acquirerOf, compactPay, relativeDate } from "../lib/jobs.js";
+import { acquirerOf, addedToday, compactPay, relativeDate } from "../lib/jobs.js";
 import { openedLabel } from "../lib/groups.js";
 import { withSource } from "../lib/outbound.js";
 
@@ -98,7 +99,7 @@ export default function JobRow({ job, selected, onSelect, inGroup = false, opene
           <Badge variant="outline" className="job-opened font-normal text-muted-foreground">
             <EyeIcon aria-hidden="true" />Opened
           </Badge>
-        ) : null}
+        ) : addedToday(job) ? <Badge variant="secondary" className="job-new font-normal" title="Added to this list today">New</Badge> : null}
       </div>
     </article>
   );

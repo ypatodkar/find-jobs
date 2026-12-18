@@ -8,6 +8,13 @@ export const DATE_RANGES = [
   { k: "30", label: "Last 30 days", days: 30 },
   { k: "90", label: "Last 90 days", days: 90 },
 ];
+// When a role first appeared in this list, which can be later than its posting date.
+export const ADDED_RANGES = [
+  { k: "all", label: "Any time", days: null },
+  { k: "1", label: "Today", days: 1 },
+  { k: "3", label: "Last 3 days", days: 3 },
+  { k: "7", label: "Last 7 days", days: 7 },
+];
 export const SALARY_FLOORS = [
   { k: "all", label: "Any", min: 0 },
   { k: "150", label: "$150k+", min: 150000 },
@@ -51,7 +58,7 @@ export function dimensions({ showFirms = false, firmLabel = (id) => id, country 
 }
 
 /** The filter state as plain JSON: what the URL, undo and saved filters all hold. */
-export const emptyFilters = () => ({ selected: {}, query: "", range: "all", salary: "all", sort: "newest", hideOpened: false, hideOpenedCompanies: false });
+export const emptyFilters = () => ({ selected: {}, query: "", range: "all", added: "all", salary: "all", sort: "newest", hideOpened: false, hideOpenedCompanies: false });
 
 /** Same shape, in a stable form, so two states can be compared. */
 export function normalize(f) {
@@ -61,6 +68,9 @@ export function normalize(f) {
 }
 export const sameFilters = (a, b) => JSON.stringify(normalize(a)) === JSON.stringify(normalize(b));
 
+/** Whether a date is outside one of the ranges above, in local calendar days. */
+const outside = (range, iso) => !!range && range.days !== null && ageInDays(iso) >= range.days;
+
 /**
  * The jobs that pass every filter. `skip` leaves one filter out, so that filter's own
  * dropdown can list what is still reachable under all the others. `seen` is the set
@@ -69,6 +79,7 @@ export const sameFilters = (a, b) => JSON.stringify(normalize(a)) === JSON.strin
 export function filterJobs(jobs, f, dims, { skip = null, seen = null, openedCompanies = null } = {}) {
   const q = f.query.trim().toLowerCase();
   const range = DATE_RANGES.find((r) => r.k === f.range);
+  const added = ADDED_RANGES.find((r) => r.k === f.added);
   const floor = SALARY_FLOORS.find((s) => s.k === f.salary);
   const active = dims.filter((d) => d.key !== skip && f.selected[d.key] && f.selected[d.key].length)
     .map((d) => ({ d, set: new Set(f.selected[d.key]) }));
@@ -77,10 +88,8 @@ export function filterJobs(jobs, f, dims, { skip = null, seen = null, openedComp
       const hit = d.values(j).some((v) => set.has(v));
       if (d.exclude ? hit : !hit) return false;
     }
-    if (range && range.days !== null) {
-      const a = ageInDays(j.posted);
-      if (!Number.isFinite(a) || a >= range.days) return false;
-    }
+    if (outside(range, j.posted)) return false;
+    if (added && added.days !== null && (!j.added || outside(added, j.added))) return false;
     if (floor && floor.min > 0 && (j.salaryMax || j.salaryMin || 0) < floor.min) return false;
     if (q && !j.title.toLowerCase().includes(q) && !j.company.toLowerCase().includes(q)) return false;
     if (f.hideOpened && seen && j.job_id && seen.has(j.job_id)) return false;
@@ -99,6 +108,7 @@ export function countsFor(jobs, f, d, dims, opts) {
 export function activeCount(f, dims) {
   let n = dims.reduce((a, d) => a + (f.selected[d.key] && f.selected[d.key].length ? 1 : 0), 0);
   if (f.range !== "all") n++;
+  if (f.added !== "all") n++;
   if (f.salary !== "all") n++;
   if (f.query.trim()) n++;
   if (f.hideOpened) n++;
@@ -108,13 +118,13 @@ export function activeCount(f, dims) {
 
 export function advancedCount(f, dims) {
   return dims.filter((d) => d.group === "advanced" && f.selected[d.key] && f.selected[d.key].length).length
-    + (f.range !== "all" ? 1 : 0) + (f.salary !== "all" ? 1 : 0);
+    + (f.range !== "all" ? 1 : 0) + (f.added !== "all" ? 1 : 0) + (f.salary !== "all" ? 1 : 0);
 }
 
 // ---- the URL ----
 // Repeated params (?city=A&city=B), since company names and markets contain commas.
 // Anything not ours (firm.html's ?id=, ?upload=) passes through untouched.
-const OURS = ["q", "posted", "salary", "sort", "view", "sponsorship", "page", "unseen", "unopened"];
+const OURS = ["q", "posted", "added", "salary", "sort", "view", "sponsorship", "page", "unseen", "unopened"];
 
 export function urlToState(search, dims) {
   const p = new URLSearchParams(search);
@@ -124,7 +134,7 @@ export function urlToState(search, dims) {
     if (vals.length) selected[d.key] = vals;
   }
   return {
-    filters: { selected, query: p.get("q") || "", range: p.get("posted") || "all", salary: p.get("salary") || "all", sort: p.get("sort") || "newest", hideOpened: p.get("unseen") === "1", hideOpenedCompanies: p.get("unopened") === "1" },
+    filters: { selected, query: p.get("q") || "", range: p.get("posted") || "all", added: p.get("added") || "all", salary: p.get("salary") || "all", sort: p.get("sort") || "newest", hideOpened: p.get("unseen") === "1", hideOpenedCompanies: p.get("unopened") === "1" },
     page: Math.max(1, Math.floor(Number(p.get("page"))) || 1),
     view: p.get("view") === "grouped" ? "grouped" : "flat",
   };
@@ -136,6 +146,7 @@ export function stateToSearch(search, dims, f, page, view) {
   for (const d of dims) for (const v of f.selected[d.key] || []) p.append(d.key, v);
   if (f.query) p.set("q", f.query);
   if (f.range !== "all") p.set("posted", f.range);
+  if (f.added !== "all") p.set("added", f.added);
   if (f.salary !== "all") p.set("salary", f.salary);
   if (f.sort !== "newest") p.set("sort", f.sort);
   if (f.hideOpened) p.set("unseen", "1");
