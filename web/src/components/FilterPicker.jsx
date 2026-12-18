@@ -23,6 +23,9 @@
 // `counts` gives null while only part of the list has loaded; the menu says so, and
 // fills in when the rest arrives.
 //
+// A filter with nothing left to choose under the others is greyed out, so nobody opens
+// an empty menu.
+//
 // `inline` (the phone sheet) opens the list in place under the trigger instead of in a
 // popover, so nothing floats over the sheet and opening it doesn't summon the keyboard.
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -130,11 +133,12 @@ export default function FilterPicker({ dim, selected, counts, onChange, inline =
   };
   const onQuery = (value) => { setQuery(value); reorder(value); };
 
-  const live = open ? counts() : null;
-  const ready = !open || live !== null;
+  const live = counts();
+  const ready = live !== null;
   // A menu opened before the whole list was in gets its options once it is.
   useEffect(() => { if (open && ready) reorder(query); }, [ready]); // eslint-disable-line react-hooks/exhaustive-deps
   const current = new Map(live || []);
+  const nothingLeft = ready && !open && n === 0 && current.size === 0;
   const q = query.trim().toLowerCase();
   const matching = matchesFor(order, query);
   const capped = !q && order.length > MAX_OPTIONS;
@@ -182,6 +186,7 @@ export default function FilterPicker({ dim, selected, counts, onChange, inline =
     ref: trigger,
     id: `sum-${dim.key}`,
     variant: "outline",
+    disabled: nothingLeft,
     "aria-label": `${dim.label} filter: ${all ? "All" : n === 0 ? (dim.exclude ? "None excluded" : "Any") : summary}`,
     "data-summary": summary,
     className: cn("w-full max-w-full justify-start", n === 0 && "border-dashed", inline ? "h-11" : "h-8"),
