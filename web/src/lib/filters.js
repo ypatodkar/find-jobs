@@ -1,6 +1,6 @@
 // What the filters are and how they narrow the list: the dimensions, filtering, the
 // counts beside each option, and the URL parameters a filtered view is shared with.
-import { ageInDays, ROLE_LABELS } from "./jobs.js";
+import { ageInDays, ROLE_LABELS, topPay } from "./jobs.js";
 
 export const DATE_RANGES = [
   { k: "all", label: "Any time", days: null },
@@ -61,6 +61,8 @@ export function normalize(f) {
 }
 export const sameFilters = (a, b) => JSON.stringify(normalize(a)) === JSON.stringify(normalize(b));
 
+const paysEnough = (j, floor) => !floor || !floor.min || topPay(j) > floor.min;
+
 /**
  * The jobs that pass every filter. `skip` leaves one filter out, so that filter's own
  * dropdown can list what is still reachable under all the others. `seen` is the set
@@ -81,7 +83,7 @@ export function filterJobs(jobs, f, dims, { skip = null, seen = null, openedComp
       const a = ageInDays(j.posted);
       if (!Number.isFinite(a) || a >= range.days) return false;
     }
-    if (floor && floor.min > 0 && (j.salaryMax || j.salaryMin || 0) < floor.min) return false;
+    if (!paysEnough(j, floor)) return false;
     if (q && !j.title.toLowerCase().includes(q) && !j.company.toLowerCase().includes(q)) return false;
     if (f.hideOpened && seen && j.job_id && seen.has(j.job_id)) return false;
     if (f.hideOpenedCompanies && openedCompanies && openedCompanies.has(j.company)) return false;

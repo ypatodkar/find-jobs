@@ -58,6 +58,9 @@ export function relativeDate(iso) {
   return months === 1 ? "1 month ago" : months + " months ago";
 }
 
+/** The most a role pays, 0 when it publishes no pay: what the salary filter and orders read. */
+export const topPay = (j) => j.salaryMax || j.salaryMin || 0;
+
 export function compactPay(j) {
   if (!j.salaryMin) return j.salary || null;
   // Rupees as Indian postings state pay: lakhs per annum.
@@ -140,12 +143,11 @@ export async function loadJobsInPieces(onRecent) {
 export function sortJobs(jobs, sort) {
   const arr = jobs.slice();
   const t = (j) => (j.posted ? new Date(j.posted).getTime() : 0);
-  const pay = (j) => j.salaryMax || j.salaryMin || 0;
   const byTitle = (a, b) => a.title.localeCompare(b.title) || a.company.localeCompare(b.company);
   const undescribed = (j) => (j.described ? 0 : 1);
   if (sort === "newest") arr.sort((a, b) => dayOf(b) - dayOf(a) || undescribed(a) - undescribed(b) || t(b) - t(a));
   else if (sort === "oldest") arr.sort((a, b) => dayOf(a) - dayOf(b) || undescribed(a) - undescribed(b) || byTitle(a, b));
-  else if (sort === "salary") arr.sort((a, b) => pay(b) - pay(a) || t(b) - t(a) || byTitle(a, b));
+  else if (sort === "salary") arr.sort((a, b) => topPay(b) - topPay(a) || t(b) - t(a) || byTitle(a, b));
   else if (sort === "count") {
     const counts = new Map();
     arr.forEach((j) => counts.set(j.company, (counts.get(j.company) || 0) + 1));
