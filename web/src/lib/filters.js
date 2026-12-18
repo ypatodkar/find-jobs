@@ -62,17 +62,18 @@ export function normalize(f) {
 export const sameFilters = (a, b) => JSON.stringify(normalize(a)) === JSON.stringify(normalize(b));
 
 /**
- * The jobs that pass every filter. `skip` leaves one filter out, so that filter's own
- * dropdown can list what is still reachable under all the others. `seen` is the set
- * of opened job ids, `openedCompanies` the companies with any opened role.
+ * Whether one job passes every filter, as a function of the job. Everything that does
+ * not depend on the job is worked out once, here. `skip` leaves one filter out, so that
+ * filter's own dropdown can list what is still reachable under all the others. `seen` is
+ * the set of opened job ids, `openedCompanies` the companies with any opened role.
  */
-export function filterJobs(jobs, f, dims, { skip = null, seen = null, openedCompanies = null } = {}) {
+function jobMatcher(f, dims, { skip = null, seen = null, openedCompanies = null } = {}) {
   const q = f.query.trim().toLowerCase();
   const range = DATE_RANGES.find((r) => r.k === f.range);
   const floor = SALARY_FLOORS.find((s) => s.k === f.salary);
   const active = dims.filter((d) => d.key !== skip && f.selected[d.key] && f.selected[d.key].length)
     .map((d) => ({ d, set: new Set(f.selected[d.key]) }));
-  return jobs.filter((j) => {
+  return (j) => {
     for (const { d, set } of active) {
       const hit = d.values(j).some((v) => set.has(v));
       if (d.exclude ? hit : !hit) return false;
@@ -86,7 +87,12 @@ export function filterJobs(jobs, f, dims, { skip = null, seen = null, openedComp
     if (f.hideOpened && seen && j.job_id && seen.has(j.job_id)) return false;
     if (f.hideOpenedCompanies && openedCompanies && openedCompanies.has(j.company)) return false;
     return true;
-  });
+  };
+}
+
+/** The jobs that pass every filter; `opts` as for jobMatcher. */
+export function filterJobs(jobs, f, dims, opts) {
+  return jobs.filter(jobMatcher(f, dims, opts));
 }
 
 /** How many roles each value of `d` would show under every other active filter. */
