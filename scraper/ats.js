@@ -22,6 +22,8 @@ const UA =
 const CONCURRENCY = 6;
 const TIMEOUT_MS = 25000; // large boards (Anduril, Databricks) are slow to serialise
 const RETRIES = 1;
+// What fetch rejects with when the controller or AbortSignal.timeout gives up on it.
+const TIMED_OUT = new Set(["AbortError", "TimeoutError"]);
 
 /**
  * Work out which ATS an apply URL belongs to, the company's slug on it, and where
@@ -415,6 +417,10 @@ async function fetchCompany(entry) {
     const mix = countryMix(raw.map((j) => (j.locations || []).filter(Boolean)));
     return { ...entry, ok: true, jobs, scanned: raw.length, mix, etag: feed.etag ?? null };
   } catch (err) {
+    // A board that runs out of time is up, only slow to answer. It is not a failure of
+    // the saved address, so it must not count towards the three that send a company to
+    // careers repair.
+    if (TIMED_OUT.has(err.name)) return { ...entry, ok: true, jobs: [], scanned: 0, etag: null };
     return { ...entry, ok: false, reason: err.message, jobs: [] };
   }
 }
