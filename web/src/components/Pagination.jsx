@@ -1,6 +1,6 @@
-// Page controls under the list: Previous / Next, page numbers in blocks of ten, a
+// Page controls under the list: back and forward arrows, page numbers in blocks of ten, a
 // "Page X of Y" status for screen readers (shown on phones, where it sits between
-// Previous and Next), and a compact "Go to page" box on the right.
+// the arrows), and a compact "Go to page" box on the right.
 //
 // Drawn with shadcn's Pagination look, but every control is a button that calls
 // `onPage`: the page lives in the address bar (lib/useFilterState.js), which owns the
@@ -31,13 +31,13 @@ export default function Pagination({ page, pageCount, onPage }) {
 
   // Phones: the numbers take the first two lines, five to a line as before the
   // redesign (ten in one line would leave "10" alone on a 360-375px phone), then
-  // Previous · status · Next, then the jump box. From 640px: one line, the jump box
+  // arrow · status · arrow, then the jump box. From 640px: one line, the jump box
   // pushed to the right.
   return (
     <nav id="job-pagination" aria-label={LABEL}
       className="pagination mt-6 flex flex-wrap items-center justify-between gap-x-1 gap-y-3 border-t pt-4 sm:justify-start">
-      <Button type="button" variant="ghost" size="sm" className="page-prev order-2 sm:order-none" disabled={page === 1} onClick={() => onPage(page - 1)}>
-        <ChevronLeftIcon data-icon="inline-start" aria-hidden="true" />Previous
+      <Button type="button" variant="outline" size="icon-sm" className="page-prev order-2 sm:order-none" disabled={page === 1} onClick={() => onPage(page - 1)}>
+        <ChevronLeftIcon aria-hidden="true" />
       </Button>
       <span className="page-numbers order-1 grid w-full grid-cols-5 justify-items-center gap-1 sm:order-none sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:justify-center" role="group" aria-label="Choose a results page">
         {numbers.map((n) => (
@@ -46,8 +46,8 @@ export default function Pagination({ page, pageCount, onPage }) {
         ))}
       </span>
       <span className="page-status tabular order-2 text-sm text-muted-foreground sm:sr-only" role="status" aria-live="polite" aria-atomic="true">Page {page} of {pageCount}</span>
-      <Button type="button" variant="ghost" size="sm" className="page-next order-2 sm:order-none" disabled={page === pageCount} onClick={() => onPage(page + 1)}>
-        Next<ChevronRightIcon data-icon="inline-end" aria-hidden="true" />
+      <Button type="button" variant="outline" size="icon-sm" className="page-next order-2 sm:order-none" disabled={page === pageCount} onClick={() => onPage(page + 1)}>
+        <ChevronRightIcon aria-hidden="true" />
       </Button>
       <form className="page-jump order-3 flex w-full items-center justify-center gap-2 text-sm whitespace-nowrap text-muted-foreground sm:order-none sm:ml-auto sm:w-auto" noValidate onSubmit={jump}>
         <label htmlFor="page-input">Go to page</label>
