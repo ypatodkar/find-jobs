@@ -4,6 +4,7 @@
 //   POST /filter   record a saved/applied view  (web/src/lib/presets.js)
 //   POST /like     one-way heart, per browser
 //   POST /feedback record feedback, and email it on
+//   POST /pay-intent  the $1-a-year question: shown, yes or no (no one is charged)
 //   GET  /stats    public totals for the header counter
 //   GET  /counts   { job_id: clicks } (private — needs ADMIN_TOKEN)
 //
@@ -282,6 +283,26 @@ export const handler = async (event, context) => {
     if (sent && id) {
       await db().query(`UPDATE feedback SET emailed_at = $1 WHERE id = $2`, [Date.now(), id]);
     }
+    return reply(204, cors);
+  }
+
+  if (method === "POST" && path === "/pay-intent") {
+    if (!cors) return reply(403);
+    const body = parse();
+    if (!body) return reply(400, cors);
+    const answer = String(body.answer || "");
+    if (!["shown", "yes", "no"].includes(answer)) return reply(400, cors);
+    const userId = userIdOf(body);
+    if (!userId) return reply(400, cors);
+
+    const now = Date.now();
+    await tx(async (c) => {
+      await touchUser(c, userId, clip(body.user_name), country, now);
+      await c.query(
+        `INSERT INTO pay_intent (user_id, answer, page, country, ts) VALUES ($1, $2, $3, $4, $5)`,
+        [userId, answer, clip(body.page), country, now]
+      );
+    });
     return reply(204, cors);
   }
 
