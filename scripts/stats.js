@@ -8,6 +8,8 @@
 //   node scripts/stats.js --resumes      just the uploaded resumes, by file format (counts only)
 //   node scripts/stats.js --users        just the per-user table
 //   node scripts/stats.js --jobs         just the job table
+//   node scripts/stats.js --pay          just the $1-a-year question: shown, yes, no
+//   node scripts/stats.js --pay --exclude-email a@x.com,b@y.com   leave those accounts' browsers out
 //   node scripts/stats.js --limit 50     how many jobs to list (default 20)
 //   node scripts/stats.js --json         the same numbers as JSON
 //
@@ -46,10 +48,12 @@ const REGION = "us-east-1";
 
 const args = process.argv.slice(2);
 const asJson = args.includes("--json");
-const only = ["--accounts", "--matching", "--resumes", "--users", "--jobs"].find((a) => args.includes(a));
+const only = ["--accounts", "--matching", "--resumes", "--users", "--jobs", "--pay"].find((a) => args.includes(a));
 const want = (section) => !only || only === `--${section}`;
 const limitArg = args.indexOf("--limit");
 const LIMIT = limitArg > -1 && args[limitArg + 1] ? Number(args[limitArg + 1]) : 20;
+const excludeArg = args.indexOf("--exclude-email");
+const EXCLUDE = excludeArg > -1 && args[excludeArg + 1] ? args[excludeArg + 1].split(",").map((e) => e.trim().toLowerCase()).filter(Boolean) : [];
 
 // The API's daily allowance of Jev runs (usage-store.cjs), read with the connection
 // settings so "hit the limit" means what the site enforces.
@@ -282,6 +286,39 @@ async function resumes() {
   return { formats, funnel };
 }
 
+// The $1-a-year question (web/src/components/PayIntent.jsx; nobody is charged). A
+// person is their Google account when the browser is linked to one, else the browser,
+// so one person answering on a laptop and a phone counts once, by their latest answer.
+// --exclude-email drops every browser linked to those accounts (the site's owner).
+async function payIntent() {
+  const per = `
+    WITH ev AS (
+      SELECT p.*, COALESCE(v.account_id, 'browser:' || p.user_id) AS who
+      FROM pay_intent p
+      LEFT JOIN account_visitors v ON v.visitor_id = p.user_id
+      LEFT JOIN accounts a ON a.id = v.account_id
+      WHERE NOT (LOWER(COALESCE(a.email, '')) = ANY($1::text[]))
+    ), people AS (
+      SELECT who, MIN(ts) AS first_ts,
+             (ARRAY_AGG(answer ORDER BY ts DESC) FILTER (WHERE answer <> 'shown'))[1] AS answer
+      FROM ev GROUP BY who
+    )`;
+  const totals = (await query(`${per}
+    SELECT COUNT(*)                                   AS shown,
+           COUNT(*) FILTER (WHERE answer IS NOT NULL) AS answered,
+           COUNT(*) FILTER (WHERE answer = 'yes')     AS yes,
+           COUNT(*) FILTER (WHERE answer = 'no')      AS no,
+           MIN(first_ts)                              AS since
+    FROM people`, [EXCLUDE]))[0];
+  const days = await query(`${per}
+    SELECT TO_CHAR(TO_TIMESTAMP(first_ts / 1000) AT TIME ZONE 'America/Los_Angeles', 'YYYY-MM-DD') AS day,
+           COUNT(*) AS shown,
+           COUNT(*) FILTER (WHERE answer = 'yes') AS yes,
+           COUNT(*) FILTER (WHERE answer = 'no')  AS no
+    FROM people GROUP BY 1 ORDER BY 1`, [EXCLUDE]);
+  return { totals, days };
+}
+
 async function main() {
   pool = new Pool(connection());
   const o = await overview();
@@ -290,9 +327,10 @@ async function main() {
   const rs = want("resumes") ? await resumes() : null;
   const u = want("users") ? await users() : [];
   const j = want("jobs") ? await topJobs(LIMIT) : [];
+  const pay = want("pay") ? await payIntent() : null;
 
   if (asJson) {
-    console.log(JSON.stringify({ overview: o, accounts: a, matching: mt, resumes: rs, users: u, topJobs: j }, null, 2));
+    console.log(JSON.stringify({ overview: o, accounts: a, matching: mt, resumes: rs, users: u, topJobs: j, pay }, null, 2));
     return;
   }
 
@@ -380,6 +418,19 @@ async function main() {
     console.log(`  ${f.ran}${pct(f.ran)} ran at least one analysis · ${f.uploaders - f.ran} never did`);
     console.log(`  ${f.ran_twice}${pct(f.ran_twice)} ran more than one`);
     console.log(`  analyses each: 1 → ${f.once} · 2–5 → ${f.two_to_five} · 6+ → ${f.six_plus}`);
+  }
+
+  if (pay) {
+    const t = pay.totals;
+    const pct = (n, of) => (of ? `${Math.round((n / of) * 100)}%` : "—");
+    console.log(`\n\n$1 A YEAR: WOULD THEY PAY? (no one is charged)${EXCLUDE.length ? ` · ${EXCLUDE.length} account(s) excluded` : ""}\n`);
+    console.log(`  ${t.shown} people saw the question${t.since ? ` (since ${ts(t.since)} UTC)` : ""} · ${t.answered} answered`);
+    console.log(`  ${t.yes} said yes (${pct(t.yes, t.answered)} of answers, ${pct(t.yes, t.shown)} of everyone shown)`);
+    console.log(`  ${t.no} said no · ${t.shown - t.answered} left without answering`);
+    if (pay.days.length) {
+      console.log(`\n  ${pad("FIRST SHOWN (PT)", 18)}${num("SHOWN", 6)}${num("YES", 5)}${num("NO", 5)}`);
+      pay.days.forEach((d) => console.log(`  ${pad(d.day, 18)}${num(d.shown, 6)}${num(d.yes, 5)}${num(d.no, 5)}`));
+    }
   }
 
   if (want("users")) {

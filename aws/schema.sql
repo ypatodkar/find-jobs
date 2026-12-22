@@ -278,3 +278,17 @@ ALTER TABLE company_suggestions
     company_name IS NOT NULL OR submitted_url IS NOT NULL OR NULLIF(btrim(notes), '') IS NOT NULL
   );
 CREATE INDEX IF NOT EXISTS idx_company_suggestions_created ON company_suggestions (created_at DESC);
+
+-- The $1-a-year "would you pay?" test (web/src/components/PayIntent.jsx). Nobody is
+-- ever charged: the page only asks, then says it is free. One row per event a browser
+-- reports: 'shown' when the question first appears, then 'yes' or 'no'.
+CREATE TABLE IF NOT EXISTS pay_intent (
+  id      BIGSERIAL PRIMARY KEY,
+  user_id TEXT,
+  answer  TEXT NOT NULL CHECK (answer IN ('shown', 'yes', 'no')),
+  page    TEXT,
+  country TEXT,
+  ts      BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_pay_intent_user ON pay_intent (user_id);
+CREATE INDEX IF NOT EXISTS idx_pay_intent_ts   ON pay_intent (ts);
