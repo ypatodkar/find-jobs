@@ -316,7 +316,15 @@ async function payIntent() {
            COUNT(*) FILTER (WHERE answer = 'yes') AS yes,
            COUNT(*) FILTER (WHERE answer = 'no')  AS no
     FROM people GROUP BY 1 ORDER BY 1`, [EXCLUDE]);
-  return { totals, days };
+  // Returning visitors who said no wrote a note instead (site feedback, page "pay-intent").
+  const feedback = await query(`
+    SELECT f.ts, f.message
+    FROM feedback f
+    LEFT JOIN account_visitors v ON v.visitor_id = f.user_id
+    LEFT JOIN accounts a ON a.id = v.account_id
+    WHERE f.page = 'pay-intent' AND NOT (LOWER(COALESCE(a.email, '')) = ANY($1::text[]))
+    ORDER BY f.ts DESC`, [EXCLUDE]);
+  return { totals, days, feedback };
 }
 
 async function main() {
@@ -431,6 +439,8 @@ async function main() {
       console.log(`\n  ${pad("FIRST SHOWN (PT)", 18)}${num("SHOWN", 6)}${num("YES", 5)}${num("NO", 5)}`);
       pay.days.forEach((d) => console.log(`  ${pad(d.day, 18)}${num(d.shown, 6)}${num(d.yes, 5)}${num(d.no, 5)}`));
     }
+    console.log(`\n  FEEDBACK INSTEAD OF \$1 (${pay.feedback.length}, newest first)`);
+    pay.feedback.forEach((f) => console.log(`  ${pad(ts(f.ts), 18)}${String(f.message).replace(/\s+/g, " ").slice(0, 160)}`));
   }
 
   if (want("users")) {
