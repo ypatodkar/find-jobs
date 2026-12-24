@@ -65,6 +65,17 @@ test("a choice made with the switch wins over the clock", () => {
   assert.equal(openHome({ zone: "Asia/Kolkata", local: { "vc-directory-country": "US" } }).went, null);
 });
 
+test("an invalid saved country is treated as no choice on the home page", () => {
+  const local = { "vc-directory-country": "FR" };
+  const first = openHome({ zone: "Asia/Kolkata", local });
+  assert.equal(first.went, "in.html");
+  assert.equal(first.local["vc-directory-country"], "IN");
+  assert.equal(first.session["vc-directory-country-auto"], "1");
+  assert.equal(openHome({ local }).went, null, "outside India, stay on the US list");
+  assert.equal(openHome({ zone: "Asia/Kolkata", local: { ...local, "vc-directory-seen": "x" } }).went, null, "returning visitors still stay on the US list");
+  assert.equal(openHome({ zone: "Asia/Kolkata", local, search: "?q=rust" }).went, null, "shared links still open as written");
+});
+
 test("a shared link with filters or an anchor opens as it is", () => {
   assert.equal(openHome({ zone: "Asia/Kolkata", search: "?roles=backend" }).went, null);
   assert.equal(openHome({ zone: "Asia/Kolkata", hash: "#content" }).went, null);
