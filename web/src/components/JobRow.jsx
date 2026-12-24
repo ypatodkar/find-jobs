@@ -126,7 +126,7 @@ function GroupRow({ job, title, pay, when, selected, seen, onClick }) {
     <article
       className={cn(
         "job group/row relative mx-2 flex cursor-pointer flex-col gap-1 rounded-md px-3 py-2.5 transition-colors hover:bg-muted motion-reduce:transition-none sm:pl-[3.25rem]",
-        "@2xl:grid @2xl:grid-cols-[minmax(0,1fr)_6.75rem_10.75rem_5rem] @2xl:items-center @2xl:gap-x-3 @2xl:in-data-[pay=no]:grid-cols-[minmax(0,1fr)_10.75rem_5rem]",
+        "@2xl:grid @2xl:grid-cols-[minmax(0,1fr)_clamp(6.75rem,18cqw,10rem)_10.75rem_5rem] @2xl:items-center @2xl:gap-x-3 @2xl:in-data-[pay=no]:grid-cols-[minmax(0,1fr)_10.75rem_5rem]",
         seen && "row-seen",
         selected && "is-selected bg-muted ring-1 ring-foreground ring-inset hover:bg-muted",
       )}
@@ -138,7 +138,7 @@ function GroupRow({ job, title, pay, when, selected, seen, onClick }) {
         {seen ? <EyeIcon aria-label="Opened" className="job-opened size-3.5 shrink-0 text-muted-foreground" /> : null}
       </div>
       <div className="job-meta flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground @2xl:contents">
-        <span className={cn(cell, "job-salary tabular font-medium whitespace-nowrap text-foreground in-data-[pay=no]:hidden @2xl:text-right")} title={job.salary || undefined}>{pay || null}</span>
+        <span className={cn(cell, "job-salary tabular font-medium wrap-anywhere text-foreground in-data-[pay=no]:hidden @2xl:text-right")} title={job.salary || undefined}>{pay || null}</span>
         <span className={cn(cell, "job-place inline-flex items-center gap-1")} title={place || undefined}>
           {job.unlisted ? <span className="italic">No longer listed</span> : place ? (
             <>
