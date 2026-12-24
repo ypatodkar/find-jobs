@@ -70,7 +70,7 @@ function createStore(pool) {
         "SELECT id, label, file_name, file_key, created_at FROM resumes WHERE account_id = $1 AND active = 1 ORDER BY created_at DESC",
         [checkAccount(accountId)]
       );
-      return rows.map((r) => ({ id: r.id, label: r.label, fileName: r.file_name, hasFile: !!r.file_key, createdAt: Number(r.created_at) }));
+      return rows.map((r) => ({ id: r.id, displayName: r.label, fileName: r.file_name, hasFile: !!r.file_key, createdAt: Number(r.created_at) }));
     },
 
     /** A fresh resume id, for a caller that has to store the file before the row. */

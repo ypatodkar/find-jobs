@@ -161,7 +161,7 @@ if (typeof window !== "undefined") {
       const seen = seenBatch;
       seenBatch = {};
       call("/sync/seen", json("POST", { seen })).catch(() => { /* the next page load reconciles */ });
-    }, 1500);
+    }, 1000);
   });
 
   let savedTimer = null;

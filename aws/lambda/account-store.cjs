@@ -88,7 +88,7 @@ function createAccountStore(pool) {
          SELECT $1, j, t FROM unnest($2::text[], $3::bigint[]) AS u(j, t)
        ON CONFLICT (account_id, job_id) DO UPDATE SET ts = LEAST(account_seen.ts, EXCLUDED.ts)`,
       [accountId, entries.map((e) => e[0]), entries.map((e) => e[1])]);
-    // Oldest first out, as the browser does, so the table cannot grow without bound.
+    // Retain the most recent account history within the configured storage cap.
     await q(client,
       `DELETE FROM account_seen WHERE account_id = $1 AND job_id IN (
          SELECT job_id FROM account_seen WHERE account_id = $1 ORDER BY ts DESC OFFSET $2)`,
