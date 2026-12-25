@@ -33,8 +33,12 @@ jobs:
       - name: Install web dependencies
         run: npm ci --prefix web
 
-      - name: Build web pages
-        run: npm run build --prefix web
+      - name: Prepare offline build fixture
+        run: |
+          node -e "const fs=require('node:fs');fs.mkdirSync('data',{recursive:true});fs.writeFileSync('data/results.json',JSON.stringify({scrapedAt:null,firms:{}}));"
+
+      - name: Build pages and static API
+        run: npm run build
 
       - name: Test application logic
-        run: node --test test/*.test.js
+        run: npm test

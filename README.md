@@ -51,18 +51,18 @@ data/       not in git: the durable scraper-state.json registry and last success
 ## Run it locally
 
 ```bash
-node scraper/scrape.js                      # due discovery, then saved company boards
-node scripts/dev-server.js                  # the API and data on :4173
-npm ci --prefix web && npm run dev --prefix web
+npm run setup                               # existing web and Lambda dependencies
+npm run scrape                              # optional live data; contacts public job boards
+npm run dev                                 # API :4173 and Vite :5173 together
 ```
 
 Then open <http://localhost:5173>: the pages, with `api/*` forwarded to the dev server.
-Only `web/` has dependencies; everything else needs Node 18+ and nothing more.
+Use Node 22, matching CI. Only `web/` has frontend dependencies. The root package is private and adds no runtime dependency.
 Sign-in and resume matching also need a local Postgres (`findjobs_dev`) and the keys
 in `.env` (`GOOGLE_CLIENT_ID`, `TYPESAFE_API_KEY`); without them the rest works.
 
-`node scripts/dev-server.js` on its own also serves the last page build (web/dist) at
-<http://localhost:4173>, which is how the site will look deployed.
+`npm run dev` stops both servers when you press Ctrl-C or either server exits.
+The API server also serves the last page build at <http://localhost:4173>.
 
 ## Refresh the live feed
 
@@ -82,10 +82,10 @@ Every push to `main`, and each scheduled run, does the same
 (`.github/workflows/deploy.yml`):
 
 ```bash
-npm ci --prefix web && npm run build --prefix web   # the pages -> web/dist
-node --test test/*.test.js
-node scraper/scrape.js                               # -> data/
-node scripts/build.js                                # pages + data -> dist/
+npm ci --prefix web
+npm test
+npm run scrape                                      # -> data/ (live network)
+npm run build                                       # pages + data -> dist/
 ```
 
 and publishes `dist/` to Cloudflare Pages (which jobs.ypatodkar.com points at) and to
@@ -158,9 +158,9 @@ a filtered list can be shared; saved filters can be shared as a `?f=` link.
 The CLI supports separate operations:
 
 ```bash
-node scraper/scrape.js --discover-only     # discovery only, if due
-node scraper/scrape.js --discover --discover-only  # force discovery now
-node scraper/scrape.js --jobs-only         # fetch saved company boards and due repairs
+npm run scrape -- --discover-only     # discovery only, if due
+npm run scrape -- --discover --discover-only  # force discovery now
+npm run scrape -- --jobs-only         # fetch saved company boards and due repairs
 node scripts/companies.js list
 node scripts/companies.js seed            # initialize from saved results + descriptions
 node scripts/companies.js add https://example.com --name "Example"
@@ -243,10 +243,14 @@ API before a site change that needs a new route.
 Checks before a release:
 
 ```sh
-node --test test/*.test.js
+npm test
 node test/match-feedback.integration.cjs   # isolated Postgres; needs initdb/pg_ctl
 node test/jd-ux.e2e.cjs                    # the page build in a browser; needs Playwright
 ```
 
 After a release, check `/api/auth/config`, a signed-out `/api/resumes` (401), a real
 Google sign-in, a resume upload and removal, and one analysis with a test resume.
+
+Root commands: `npm run dev`, `npm run build`, `npm test`, `npm run scrape`, and `npm run e2e`. Build requires `data/results.json` from a scrape or an explicit local fixture. CI uses an empty fixture to validate packaging without network or credentials; it never deploys that output. The browser check still needs Playwright and Chromium.
+
+`npm run setup` installs both existing dependency sets. The local API imports the Lambda package even when optional sign-in and matching credentials are absent. For CI-only build/test work, `npm ci --prefix web` remains sufficient.

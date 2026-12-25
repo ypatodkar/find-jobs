@@ -5,8 +5,8 @@ Describe the problem and the resulting behavior. Link a related issue if there i
 ## Validation
 
 - [ ] `npm ci --prefix web`
-- [ ] `npm run build --prefix web`
-- [ ] `node --test test/*.test.js`
+- [ ] `npm run build`
+- [ ] `npm test`
 - [ ] Added or updated tests where behavior changed.
 
 Include screenshots for visible UI changes and any additional checks you ran.
