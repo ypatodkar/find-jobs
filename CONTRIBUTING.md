@@ -20,7 +20,7 @@ These are the required PR checks. They do not require account credentials, a liv
 scrape, cloud access, or a production database. There is no root `package.json`;
 run the commands from the root with the prefixes shown above.
 
-For interactive development, follow [Run it locally](README.md#run-it-locally).
+For interactive development, follow [Try it on your computer](README.md#try-it-on-your-computer).
 The live scrape accesses external job boards and is separate from the required
 checks. Account and resume-matching features need the optional local database and
 configuration described in the README. The Lambda's dependencies can be installed
