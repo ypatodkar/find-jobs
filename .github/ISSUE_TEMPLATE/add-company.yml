@@ -1,0 +1,25 @@
+name: Add an investor or company
+description: Suggest a public portfolio or careers source
+labels: ["enhancement", "area: scraper"]
+body:
+  - type: textarea
+    id: name
+    attributes:
+      label: Name
+      description: Investor or company name.
+    validations:
+      required: true
+  - type: textarea
+    id: website
+    attributes:
+      label: Website
+      description: Public organization website.
+    validations:
+      required: true
+  - type: textarea
+    id: source
+    attributes:
+      label: Portfolio or careers URL
+      description: Public URL to discover companies or jobs.
+    validations:
+      required: true
