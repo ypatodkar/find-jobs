@@ -23,8 +23,11 @@ const { groupByShard } = require("../shared/description");
 
 const ROOT = path.join(__dirname, "..");
 const DIST = path.join(ROOT, "dist");
-const RESULTS_FILE = path.join(ROOT, "data", "results.json");
-const DESCRIPTIONS_FILE = path.join(ROOT, "data", "descriptions.json");
+// DATA_DIR builds from another scrape's output, e.g. sample data:
+//   node scripts/sample-data.js /tmp/sample && DATA_DIR=/tmp/sample node scripts/build.js
+const DATA_DIR = path.resolve(ROOT, process.env.DATA_DIR || "data");
+const RESULTS_FILE = path.join(DATA_DIR, "results.json");
+const DESCRIPTIONS_FILE = path.join(DATA_DIR, "descriptions.json");
 
 const PAGES_DIR = path.join(ROOT, "web", "dist");
 const PAGES = ["index.html", "in.html", "firm.html", "firms.html", "about.html", "404.html"];
@@ -41,7 +44,7 @@ async function writeJson(rel, body) {
 
 async function main() {
   if (!fs.existsSync(RESULTS_FILE)) {
-    console.error("No data/results.json — run `node scraper/scrape.js` first.");
+    console.error(`No ${path.relative(ROOT, RESULTS_FILE)} — run \`node scraper/scrape.js\` first, or build from sample data (see DATA_DIR above).`);
     process.exit(1);
   }
   const data = JSON.parse(await fsp.readFile(RESULTS_FILE, "utf8"));
@@ -97,7 +100,7 @@ async function main() {
       shardCount++;
     }
   } else {
-    console.warn("No data/descriptions.json — the description pane will have no text. Run `node scraper/scrape.js`.");
+    console.warn(`No ${path.relative(ROOT, DESCRIPTIONS_FILE)} — the description pane will have no text. Run \`node scraper/scrape.js\`.`);
   }
   console.log(`descriptions: ${shardCount} shard files, ${(descBytes / 1048576).toFixed(2)} MB uncompressed`);
 

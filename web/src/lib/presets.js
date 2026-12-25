@@ -41,7 +41,7 @@ if (typeof window !== "undefined") {
 
 // Which slices get saved, for the site owner: no identifier beyond the browser's id.
 function report(action, name, filters) {
-  if (!navigator.sendBeacon) return;
+  if (!ENDPOINT || !navigator.sendBeacon) return;
   try {
     navigator.sendBeacon(ENDPOINT + "/filter", JSON.stringify({
       action, user_id: visitorId(), user_name: visitorName(), name: name || null, filters: filters || {},

@@ -43,7 +43,8 @@ aws/        the API: a Lambda (aws/lambda/) on Postgres, for accounts, saved sta
 deploy/     the Cloudflare Pages worker that forwards /api/auth, /api/sync, /api/resumes
             and /api/match to the Lambda.
 scripts/    dev-server.js (local API), build.js (the deployable site), refresh.js,
-            stats.js, feature-pick.js, package-api.js, and the validation scripts.
+            stats.js, feature-pick.js, package-api.js, sample-data.js (made-up
+            data for --sample and DATA_DIR), and the validation scripts.
 test/       unit tests (*.test.js), the browser test (jd-ux.e2e.cjs) and a database
             integration test.
 docs/       the change log and the database diagram.

@@ -65,30 +65,44 @@ computer's clock is set to India's time, you start on the India list.
 
 ## Try it on your computer
 
-You need [Node.js](https://nodejs.org) version 22. Then run these in the project folder:
+You need [Node.js](https://nodejs.org) version 22. Run these in the project folder.
+
+### The quick way: pretend jobs, ready in a minute
 
 ```bash
-# 1. Let the robot fetch the jobs. This takes a while and needs the internet.
-node scraper/scrape.js
-
-# 2. Start the helper that hands the jobs to the website.
-node scripts/dev-server.js
-
-# 3. In a second window, start the website.
-npm ci --prefix web
-npm run dev --prefix web
+npm ci --prefix web                    # get the website's parts
+npm run dev --prefix web               # start the website
 ```
 
-Now open <http://localhost:5173>. 🎉
+Then, in a second window:
+
+```bash
+node scripts/dev-server.js --sample    # hand it a box of pretend jobs
+```
+
+Now open <http://localhost:5173>. 🎉 The page changes as soon as you save a file.
+
+Every company and job in the box is made up (their websites end in `.example`). The robot
+never has to run, so this is the best way to work on the website.
+
+### The real way: real jobs
+
+```bash
+node scraper/scrape.js                 # the robot fetches real jobs (slow, needs the internet)
+node scripts/dev-server.js             # hand them to the website
+```
+
+and start the website in a second window as above.
 
 Good to know:
 
 - Without a `TYPESAFE_API_KEY` in `.env`, the robot cannot sort jobs, so a few
   non-computer jobs stay in the list. Everything else works.
-- Sign-in and resume checks also need a local Postgres database (`findjobs_dev`) and a
-  `GOOGLE_CLIENT_ID`. You can skip them.
-- `node scripts/dev-server.js` on its own shows the last built site at
-  <http://localhost:4173>, which looks just like the real one.
+- Sign-in and resume checks are off until you run `npm ci --prefix aws/lambda` and set
+  up a local Postgres database (`findjobs_dev`) and a `GOOGLE_CLIENT_ID`. You can skip them.
+- A copy running on your computer never sends clicks, likes or feedback to the real site.
+- After `npm run build --prefix web`, `node scripts/dev-server.js` on its own shows the
+  built site at <http://localhost:4173>, which looks just like the real one.
 
 ## What is in each folder?
 

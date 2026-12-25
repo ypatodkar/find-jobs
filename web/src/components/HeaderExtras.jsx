@@ -78,7 +78,7 @@ export function Heart() {
     store.set(LIKED, "1");
     // Fire-and-forget, like a click: the heart is already filled locally.
     const body = JSON.stringify({ user_id: visitorId(), user_name: visitorName() });
-    try {
+    if (ENDPOINT) try {
       if (navigator.sendBeacon) navigator.sendBeacon(ENDPOINT + "/like", body);
       else fetch(ENDPOINT + "/like", { method: "POST", body, keepalive: true });
     } catch { /* the count can miss one */ }
@@ -104,6 +104,7 @@ export function Counter({ className }) {
   const [stats, setStats] = useState(null);
   useEffect(() => {
     let live = true;
+    if (!ENDPOINT) return undefined;
     fetch(ENDPOINT + "/stats", { credentials: "omit" })
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null) // offline, blocked, or down: the counter stays absent
@@ -163,6 +164,7 @@ export function Feedback() {
     const message = (text.current.value || "").trim();
     if (message.length < 2) { text.current.focus(); return; }
     const email = (contact.current.value || "").trim();
+    if (!ENDPOINT) { setError("Feedback isn't sent from a local copy of the site."); return; }
     setBusy(true);
     setError("");
     // Not sendBeacon: the reader is waiting, and the answer decides between "thanks"
