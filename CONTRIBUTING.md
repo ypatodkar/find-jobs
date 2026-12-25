@@ -21,6 +21,9 @@ scrape, cloud access, or a production database. There is no root `package.json`;
 run the commands from the root with the prefixes shown above.
 
 For interactive development, follow [Try it on your computer](README.md#try-it-on-your-computer).
+`node scripts/dev-server.js --sample` serves made-up jobs, so working on the site needs
+no live scrape. The sample comes from `scripts/sample-data.js`; when a change adds a field
+or a case the pages handle, add it there too (`test/sample-data.test.js` checks coverage).
 The live scrape accesses external job boards and is separate from the required
 checks. Account and resume-matching features need the optional local database and
 configuration described in the README. The Lambda's dependencies can be installed

@@ -1,6 +1,7 @@
 // Local dev server: the API and the job data on :4173.
 //
 //   node scripts/dev-server.js
+//   node scripts/dev-server.js --sample   # made-up data instead of data/ (scripts/sample-data.js)
 //
 // `npm run dev --prefix web` serves the pages on :5173 and forwards api/* here. This
 // server also serves the last build of the pages (web/dist), so :4173 alone shows the
@@ -32,14 +33,22 @@ try {
 } catch { /* no .env: matching answers 503 and everything else works */ }
 
 const PORT = process.env.PORT || 4173;
-const RESULTS_FILE = path.join(ROOT, "data", "results.json");
-const DESCRIPTIONS_FILE = path.join(ROOT, "data", "descriptions.json");
+// DATA_DIR points at another scrape's output, such as one from scripts/sample-data.js.
+const DATA_DIR = path.resolve(ROOT, process.env.DATA_DIR || "data");
+const RESULTS_FILE = path.join(DATA_DIR, "results.json");
+const DESCRIPTIONS_FILE = path.join(DATA_DIR, "descriptions.json");
+// --sample: made-up data, built once at start and held in memory; nothing is written.
+const SAMPLE = process.argv.includes("--sample") ? require("./sample-data").sampleData() : null;
 const SITE = path.join(ROOT, "web", "dist");
 
 // Sharded once per change of descriptions.json rather than per request: grouping
 // 12,000 entries on every click would be the slowest thing this server does.
 let descCache = { mtime: 0, shards: {}, ids: new Set() };
 async function loadDescriptions() {
+  if (SAMPLE) {
+    if (!descCache.mtime) descCache = { mtime: 1, shards: groupByShard(SAMPLE.descriptions), ids: new Set(Object.keys(SAMPLE.descriptions)) };
+    return descCache;
+  }
   try {
     const { mtimeMs } = await fsp.stat(DESCRIPTIONS_FILE);
     if (mtimeMs !== descCache.mtime) {
@@ -67,6 +76,7 @@ const MIME = {
 };
 
 async function readResults() {
+  if (SAMPLE) return SAMPLE.results;
   try {
     return JSON.parse(await fsp.readFile(RESULTS_FILE, "utf8"));
   } catch {
@@ -152,8 +162,22 @@ async function jobDescription(jobId) {
   return { html, hash: html ? crypto.createHash("sha256").update(html).digest("hex").slice(0, 32) : null };
 }
 
-const { createAccountApi } = require('../aws/lambda/account-api.cjs');
-const { handle: handleAccountApi } = createAccountApi({ getDescription: jobDescription });
+// Sign-in, saved jobs and resume matching need the Lambda's packages (pg and others).
+// Without them the job pages still work: sign-in reads as off, as it does without a
+// GOOGLE_CLIENT_ID, and the other account routes say how to turn them on.
+let handleAccountApi;
+try {
+  const { createAccountApi } = require('../aws/lambda/account-api.cjs');
+  handleAccountApi = createAccountApi({ getDescription: jobDescription }).handle;
+} catch (err) {
+  if (err.code !== "MODULE_NOT_FOUND") throw err;
+  console.log("Accounts and resume matching are off: run `npm ci --prefix aws/lambda` to turn them on.");
+  handleAccountApi = async (req, route) => {
+    if (route === "/api/auth/config") return [200, { clientId: null }];
+    if (route === "/api/auth/me") return [200, { account: null }];
+    return [503, { error: "Accounts are off on this dev server. Run `npm ci --prefix aws/lambda` and restart it." }];
+  };
+}
 
 const server = http.createServer(async (req, res) => {
   const { pathname } = new URL(req.url, "http://localhost");
@@ -210,5 +234,7 @@ const server = http.createServer(async (req, res) => {
 const HOST = process.env.HOST || "127.0.0.1";
 server.listen(PORT, HOST, () => {
   console.log(`Find Jobs API and data at http://localhost:${PORT}`);
+  if (SAMPLE) console.log("Serving made-up sample data (--sample), not data/.");
+  else if (!fs.existsSync(RESULTS_FILE)) console.log(`No ${path.relative(ROOT, RESULTS_FILE)} yet, so the lists are empty. Run \`node scraper/scrape.js\`, or restart with --sample for made-up data.`);
   console.log(`Scrapeable boards: ${Object.values(BOARDS).filter((b) => b.platform).length}`);
 });
