@@ -12,13 +12,20 @@ From the repository root:
 
 ```sh
 npm ci --prefix web
-npm run build --prefix web
-node --test test/*.test.js
+npm run build
+npm test
 ```
 
 These are the required PR checks. They do not require account credentials, a live
-scrape, cloud access, or a production database. There is no root `package.json`;
-run the commands from the root with the prefixes shown above.
+scrape, cloud access, or a production database. The root package is private and adds no runtime dependencies. `npm run build` requires
+`data/results.json`; for an offline packaging check, use an empty local fixture:
+
+```sh
+node -e "const fs=require('node:fs');fs.mkdirSync('data',{recursive:true});fs.writeFileSync('data/results.json',JSON.stringify({scrapedAt:null,firms:{}}));"
+```
+
+Create the fixture before the build only when no existing scrape should be preserved.
+CI creates it in a fresh checkout. Never deploy an empty fixture.
 
 For interactive development, follow [Run it locally](README.md#run-it-locally).
 The live scrape accesses external job boards and is separate from the required
@@ -34,7 +41,7 @@ and check the affected page at desktop and mobile widths.
 The repository also has browser and database integration checks:
 
 ```sh
-node test/jd-ux.e2e.cjs
+npm run e2e
 node test/match-feedback.integration.cjs
 ```
 
@@ -57,3 +64,5 @@ repository permissions. It does not deploy or receive deployment credentials.
 Deployment remains a separate maintainer workflow.
 
 The project uses the [MIT license](LICENSE).
+
+For interactive development run `npm run setup` once, then `npm run dev`. Setup installs the existing web and Lambda dependencies; optional credentials are only required for account and matching features.
