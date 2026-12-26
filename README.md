@@ -50,6 +50,10 @@ data/       not in git: the durable scraper-state.json registry and last success
 
 ## Run it locally
 
+See [.env.example](.env.example) for required and optional configuration by feature.
+The example leaves assignments commented: uncomment and fill only the features you use.
+
+
 ```bash
 node scraper/scrape.js                      # due discovery, then saved company boards
 node scripts/dev-server.js                  # the API and data on :4173
