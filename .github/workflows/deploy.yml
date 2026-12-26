@@ -168,7 +168,7 @@ jobs:
       # was wrong. S3 above keeps the AWS copy current so the cutover stays a DNS change
       # and nothing else. Delete this step once DNS points at CloudFront.
       - name: Deploy to Cloudflare Pages
-        uses: cloudflare/wrangler-action@v3
+        uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
