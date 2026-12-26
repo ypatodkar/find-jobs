@@ -4,7 +4,7 @@
 // absent until there are enough to mean something; see Counter).
 import SiteHeader from "../components/SiteHeader.jsx";
 import SiteFooter from "../components/SiteFooter.jsx";
-import { Counter } from "../components/HeaderExtras.jsx";
+import { Counter, REPO_URL } from "../components/HeaderExtras.jsx";
 import { CONTAINER } from "../lib/layout.js";
 
 // Prose: headings, paragraphs, lists and links styled from the article down, so the
@@ -23,7 +23,7 @@ const LINK = "rounded-sm underline decoration-muted-foreground underline-offset-
 export default function About() {
   return (
     <>
-      <SiteHeader active="about" country={null} account={false} counter={false} />
+      <SiteHeader active="about" country={null} account={false} />
       <div className={CONTAINER}>
         <article className={`mx-auto max-w-2xl pt-10 pb-4 md:pt-14 ${PROSE}`}>
           <header>
@@ -121,6 +121,21 @@ export default function About() {
               the submission time, page and list view, browser ID and saved browser name,
               browser software, language, time zone, and approximate country when available.
               If you’re signed in, the suggestion is linked to your account.
+            </p>
+          </section>
+
+          <section>
+            <h2>The code is open</h2>
+            <p>
+              Everything behind this list — the scraper, the list of investors and this site — is
+              open source under the MIT license, on{" "}
+              <a href={REPO_URL} target="_blank" rel="noopener noreferrer" id="about-github">GitHub</a>.
+              If the list has helped you, a star there is the easiest way to help other people
+              find it.
+            </p>
+            <p>
+              If you write code, you can also fix a broken board or add an investor yourself;
+              the repository explains how.
             </p>
           </section>
         </article>

@@ -2,7 +2,7 @@
 //
 // <SiteFooter>{page-specific blocks}</SiteFooter>
 //   Renders the page's own blocks (each a <section> with an <h3> and text), then what
-//   every page shares: the privacy note, the like heart and the LinkedIn link.
+//   every page shares: the privacy note, Star on GitHub, the like heart and LinkedIn.
 //
 // The blocks are styled from here (the h3s, paragraphs and links inside them), so a
 // page writes plain markup. The footer sits at the foot of the window on a short page:
@@ -12,7 +12,7 @@ import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { CONTAINER } from "@/lib/layout.js";
-import { Heart } from "./HeaderExtras.jsx";
+import { Heart, StarOnGitHub } from "./HeaderExtras.jsx";
 
 /**
  * What is kept where: present and findable on every page, set smaller than anything
@@ -58,12 +58,13 @@ const BLOCKS = cn(
   "[&_a]:font-medium [&_a]:text-foreground [&_a]:underline [&_a]:underline-offset-4",
 );
 
-/** What every footer ends with: the privacy note, then the like heart and LinkedIn. */
+/** What every footer ends with: the privacy note, then Star on GitHub, the like heart and LinkedIn. */
 export function FooterShared({ className }) {
   return (
     <div className={cn("flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between", className)}>
       <PrivacyNote />
       <div className="-my-1 -ml-2 flex shrink-0 items-center gap-1 sm:-mr-2 sm:ml-0">
+        <StarOnGitHub place="footer" />
         <Heart />
         <LinkedIn />
       </div>

@@ -86,7 +86,7 @@ Results        two columns from 1100 px: the list (tabs, sort, rows, pagination)
   The job pane is sticky under header + toolbar and scrolls on its own:
   top: calc(var(--header-height) + var(--toolbar-height, 0px))
   --toolbar-height is published by JobsWorkspace from #job-controls.
-SiteFooter     page blocks, privacy note, like, LinkedIn
+SiteFooter     page blocks, privacy note, Star on GitHub, like, LinkedIn
 ```
 
 Under 720 px the toolbar collapses to a search box and a Filters button

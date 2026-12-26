@@ -1,12 +1,12 @@
-// The small things around the page: the theme toggle and the feedback form (in the
-// header), the like heart (in the footer), the live click counter (on About) and the
-// startup of the day (above the US list).
+// The small things around the page: Star on GitHub (header and footer), the theme
+// toggle and the feedback form (in the header), the like heart (in the footer), the
+// live click counter (on About) and the startup of the day (above the US list).
 //
 // All of them are quiet about failure: no endpoint, an unreachable API or a missing
 // featured.json means the piece is simply absent, never a broken or empty one. The one
 // exception is feedback that fails to send, which says so.
 import { useEffect, useRef, useState } from "react";
-import { ArrowRightIcon, ArrowUpRightIcon, CircleAlertIcon, HeartIcon, MessageSquareIcon, MoonIcon, SparklesIcon, SunIcon, XIcon } from "lucide-react";
+import { ArrowRightIcon, ArrowUpRightIcon, CircleAlertIcon, HeartIcon, MessageSquareIcon, MoonIcon, SparklesIcon, StarIcon, SunIcon, XIcon } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "cn";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -23,6 +23,34 @@ import { toggleTheme, useTheme } from "../lib/theme.js";
 import { visitorId, visitorName } from "../lib/visitor.js";
 import { withSource } from "../lib/outbound.js";
 
+// The code is public; this is the one place the site names where. If the repository
+// moves (to an organization, say), change it here; GitHub redirects the old URL meanwhile.
+export const REPO_URL = "https://github.com/ypatodkar/find-jobs";
+
+/**
+ * Star on GitHub: a control with words, because the ask is the point and an icon alone
+ * would not make it. Quiet (ghost, muted) so it never competes with the content.
+ * `place` ("header" | "footer") tells the two copies on a page apart.
+ *
+ * In the header, from md the row also holds Jobs / Investors / About, and with the
+ * account icon at its end the words would all but touch About until about 880 px; there
+ * the button keeps only the star (the words stay its name, and become its tooltip).
+ */
+export function StarOnGitHub({ place, className }) {
+  const header = place === "header";
+  const link = (
+    <Button asChild variant="ghost" size="sm"
+      className={cn("text-muted-foreground", header && "md:max-[879px]:w-8 md:max-[879px]:px-0", className)}>
+      <a href={REPO_URL} target="_blank" rel="noopener noreferrer" data-star={place}>
+        <StarIcon aria-hidden="true" />
+        <span className={header ? "md:max-[879px]:sr-only" : undefined}>Star on GitHub</span>
+      </a>
+    </Button>
+  );
+  // The tooltip shows only while the words are hidden; beside them it would repeat them.
+  return header ? <Tip label="Star on GitHub" className="hidden md:max-[879px]:inline-flex">{link}</Tip> : link;
+}
+
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode: this visit only */ } },
@@ -38,11 +66,11 @@ const store = {
  * overlay is already gone, so relatedTarget is null), while tabbing onto the button
  * comes from the previous control, so only a focus with an origin opens the tooltip.
  */
-export function Tip({ label, children }) {
+export function Tip({ label, children, className }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild onFocus={(e) => { if (!e.relatedTarget) e.preventDefault(); }}>{children}</TooltipTrigger>
-      <TooltipContent>{label}</TooltipContent>
+      <TooltipContent className={className}>{label}</TooltipContent>
     </Tooltip>
   );
 }
