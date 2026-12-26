@@ -2,12 +2,13 @@
 //
 // <SiteFooter>{page-specific blocks}</SiteFooter>
 //   Renders the page's own blocks (each a <section> with an <h3> and text), then what
-//   every page shares: the privacy note, the like heart and the LinkedIn link.
+//   every page shares: the privacy note, Star on GitHub, the like heart and LinkedIn.
 //
 // The blocks are styled from here (the h3s, paragraphs and links inside them), so a
 // page writes plain markup. The footer sits at the foot of the window on a short page:
 // each page's <main> is a full-height flex column, and the footer takes the slack above
 // it (mt-auto), with at least the top padding between it and the content.
+import { StarIcon } from "lucide-react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -49,6 +50,23 @@ function LinkedIn() {
   );
 }
 
+// The code is public; this is the one place the site names where. If the repository
+// moves (to an organization, say), change it here; GitHub redirects the old URL meanwhile.
+export const REPO_URL = "https://github.com/ypatodkar/find-jobs";
+
+// The one footer control with words: the ask is the point, and an icon alone would not
+// make it. Quiet like the rest (ghost, muted), so it does not compete with the content.
+function StarOnGitHub() {
+  return (
+    <Button asChild variant="ghost" size="sm" className="text-muted-foreground">
+      <a href={REPO_URL} target="_blank" rel="noopener noreferrer" id="star-on-github">
+        <StarIcon aria-hidden="true" />
+        Star on GitHub
+      </a>
+    </Button>
+  );
+}
+
 // The page's blocks: a heading and a few lines (or a list) each, side by side from md.
 const BLOCKS = cn(
   "grid gap-x-12 gap-y-8 md:grid-cols-2",
@@ -58,12 +76,13 @@ const BLOCKS = cn(
   "[&_a]:font-medium [&_a]:text-foreground [&_a]:underline [&_a]:underline-offset-4",
 );
 
-/** What every footer ends with: the privacy note, then the like heart and LinkedIn. */
+/** What every footer ends with: the privacy note, then Star on GitHub, the like heart and LinkedIn. */
 export function FooterShared({ className }) {
   return (
     <div className={cn("flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between", className)}>
       <PrivacyNote />
       <div className="-my-1 -ml-2 flex shrink-0 items-center gap-1 sm:-mr-2 sm:ml-0">
+        <StarOnGitHub />
         <Heart />
         <LinkedIn />
       </div>
