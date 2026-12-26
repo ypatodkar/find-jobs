@@ -32,6 +32,7 @@ concurrency:
 
 jobs:
   build-and-deploy:
+    if: github.repository == 'ypatodkar/find-jobs' || vars.DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
