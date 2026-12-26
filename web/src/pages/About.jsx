@@ -3,8 +3,8 @@
 // it is all lists and controls. Under the lead, the live count of job clicks (it stays
 // absent until there are enough to mean something; see Counter).
 import SiteHeader from "../components/SiteHeader.jsx";
-import SiteFooter, { REPO_URL } from "../components/SiteFooter.jsx";
-import { Counter } from "../components/HeaderExtras.jsx";
+import SiteFooter from "../components/SiteFooter.jsx";
+import { Counter, REPO_URL } from "../components/HeaderExtras.jsx";
 import { CONTAINER } from "../lib/layout.js";
 
 // Prose: headings, paragraphs, lists and links styled from the article down, so the
@@ -23,7 +23,7 @@ const LINK = "rounded-sm underline decoration-muted-foreground underline-offset-
 export default function About() {
   return (
     <>
-      <SiteHeader active="about" country={null} account={false} counter={false} />
+      <SiteHeader active="about" country={null} account={false} />
       <div className={CONTAINER}>
         <article className={`mx-auto max-w-2xl pt-10 pb-4 md:pt-14 ${PROSE}`}>
           <header>
