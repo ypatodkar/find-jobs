@@ -1,0 +1,25 @@
+name: Board broken or missing
+description: Report missing incorrect or stale roles
+labels: ["bug", "area: scraper"]
+body:
+  - type: textarea
+    id: name
+    attributes:
+      label: Investor or company
+      description: Name the affected organization.
+    validations:
+      required: true
+  - type: textarea
+    id: url
+    attributes:
+      label: Board URL
+      description: Provide the public careers or board URL.
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is wrong
+      description: Describe missing roles wrong roles or stale roles with an example.
+    validations:
+      required: true
