@@ -70,7 +70,7 @@ jobs:
       # own key and restores the newest by prefix; an evicted cache means reclassifying.
       - name: Restore job classifications
         id: labels
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: data/job-labels.json
           key: job-labels-${{ github.run_id }}
@@ -81,7 +81,7 @@ jobs:
       # and the next step can go after a run has saved under data/.
       - name: Restore job classifications from the old location
         if: steps.labels.outputs.cache-matched-key == ''
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: job-labels.json
           key: job-labels-${{ github.run_id }}
@@ -94,7 +94,7 @@ jobs:
       # scraper/yc.js), so only new roles' pages are fetched. Same keying as the labels;
       # an evicted cache means one slower run that fetches every page.
       - name: Restore YC descriptions
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: data/yc-descriptions.json
           key: yc-descriptions-${{ github.run_id }}
@@ -117,14 +117,14 @@ jobs:
         run: node scripts/scraper-state.js save
 
       - name: Save job classifications
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: data/job-labels.json
           key: job-labels-${{ github.run_id }}
 
       - name: Save YC descriptions
         if: hashFiles('data/yc-descriptions.json') != ''
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: data/yc-descriptions.json
           key: yc-descriptions-${{ github.run_id }}
