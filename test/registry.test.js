@@ -3,8 +3,9 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
-const { emptyState, observeCompany, seedResults, seedPayload, loadState, atomicJson, withStateLock } = require("../scraper/registry");
+const { emptyState, observeCompany, confirmDomain, seedResults, seedPayload, loadState, atomicJson, withStateLock } = require("../scraper/registry");
 const { refreshRegistry, recordSuccess } = require("../scraper/registry-pipeline");
+const { discoverPortfolios } = require("../scraper/portfolio");
 const { resolveCareers, privateAddress } = require("../scraper/careers");
 const { fetchCompany, detectAts } = require("../scraper/ats");
 const { mergeJobs } = require("../scraper/pipeline");
@@ -64,8 +65,8 @@ test("a retained posting keeps its captured homepage until a successful ATS refr
     const co = state.companies["ashby:acme"];
     // A successful observation captures the link. Older snapshots only have domain.
     if (domain) recordSuccess(co, { jobs: [job({ url: "https://acme.test/jobs/1" })] }, initial);
-    observeCompany(state, job({ domain: "new-acme.test" }), { now, firmId: "vc" });
-    assert.equal(co.meta.domain, "new-acme.test");
+    // Simulate a maintainer confirming a new domain between ATS refreshes.
+    co.meta.domain = "new-acme.test";
 
     const failed = await refreshRegistry(state, () => {}, options({ fetchAll: async () =>
       new Map([[co.key, { ok: false, reason: "timeout" }]]) }));
@@ -174,21 +175,343 @@ test("headcount refreshes monthly with source evidence; missing values do not er
   assert.equal(co.headcount.observedAt, "2026-11-01T00:00:00.000Z");
 });
 
+test("a portfolio can fill a missing domain without replacing it on later observations", () => {
+  const state = emptyState();
+  const co = observeCompany(state, job({ domain: null }), { now: initial });
+  for (const domain of ["acme.test", "https://WWW.Acme.test/about", "", null, "bad domain"]) {
+    assert.equal(observeCompany(state, job({ domain }), { now, firmId: "vc" }), co);
+    assert.equal(co.meta.domain, "acme.test");
+  }
+  assert.equal(co.domainConflicts, undefined);
+});
+
+test("a conflicting portfolio domain is recorded once per source for review", () => {
+  const state = seeded(), co = state.companies["ashby:acme"];
+  const source = { firmId: "second", sourceUrl: "https://jobs.second.test", now };
+  const listing = job({ domain: "other.test", url: "https://jobs.ashbyhq.com/acme/job-2", stage: "Series A" });
+  assert.equal(observeCompany(state, listing, source), co);
+  observeCompany(state, { ...listing, domain: "https://www.OTHER.test/jobs" }, source);
+  observeCompany(state, listing, { firmId: "third", sourceUrl: "https://jobs.third.test", now });
+
+  assert.equal(co.meta.domain, "acme.test");
+  assert.equal(co.key, "ashby:acme");
+  assert.equal(co.careersUrl, job().url);
+  assert.equal(co.meta.stage, "Series A");
+  assert.deepEqual(co.firms, ["vc", "second", "third"]);
+  assert.deepEqual(co.domainConflicts, [
+    { domain: "other.test", firmId: "second", sourceUrl: source.sourceUrl, observedAt: now },
+    { domain: "other.test", firmId: "third", sourceUrl: "https://jobs.third.test", observedAt: now },
+  ]);
+  const { companySummary } = require("../scripts/companies");
+  assert.deepEqual(companySummary(state).domainConflicts, [
+    { id: co.id, company: "Acme", key: co.key, domain: "acme.test", observations: co.domainConflicts },
+  ]);
+});
+
+test("list by name shows IDs even when companies have no conflicts", () => {
+  const { companySummary } = require("../scripts/companies");
+  const state = seeded(), co = state.companies["ashby:acme"];
+  const other = observeCompany(state, job({ domain: "wrong.test", url: "https://wrong.test/jobs" }), { now });
+  observeCompany(state, job({ company: "Elsewhere", domain: "elsewhere.test", url: "https://elsewhere.test" }), { now });
+  assert.equal(companySummary(state).matches, undefined);
+  assert.deepEqual(companySummary(state, "ACME").matches, [
+    { id: co.id, company: "Acme", key: co.key, domain: "acme.test" },
+    { id: other.id, company: "Acme", key: null, domain: "wrong.test" },
+  ]);
+});
+
+test("add can correct an unresolved company by id without creating a duplicate", async () => {
+  const { companyForAdd, companySummary } = require("../scripts/companies");
+  const state = emptyState();
+  const co = observeCompany(state, job({ domain: "wrong.test", url: "https://jobs.wrong.test" }), { now: initial, firmId: "vc" });
+  co.domainConflicts = [{ domain: "right.test", firmId: "second", observedAt: initial }];
+  const [{ id }] = companySummary(state).domainConflicts;
+  assert.equal(co.key, null);
+  const corrected = companyForAdd(state, "https://jobs.ashbyhq.com/acme", {
+    "--id": id, "--website": "https://right.test",
+  }, now);
+  assert.equal(corrected, co);
+  assert.deepEqual(Object.keys(state.companies), [co.id]);
+  assert.equal(co.meta.domain, "right.test");
+  assert.equal(co.domainConflicts, undefined);
+  assert.equal(co.careersUrl, "https://jobs.ashbyhq.com/acme");
+  assert.equal(co.key, null);
+  // Repeating the correction after a timeout is not a successful board check.
+  companyForAdd(state, co.careersUrl, { "--id": id, "--website": "right.test" }, now);
+  assert.equal(co.key, null);
+  assert.deepEqual(co.firms, ["vc"]);
+  const retry = await resolveCareers(structuredClone(co), { read: async (url) => ({ url, html: "" }) });
+  assert.equal(retry.candidates[0].slug, "acme");
+});
+
+test("a correction saves the supplied careers page without replacing a working board or its jobs", async () => {
+  const { companyForAdd } = require("../scripts/companies");
+  const state = seeded(), co = state.companies["ashby:acme"];
+  const jobs = structuredClone(co.lastJobs), visited = [];
+  const url = "https://careers.right.test/openings";
+  companyForAdd(state, url, { "--id": co.id, "--website": "right.test" }, now);
+  await resolveCareers(co, { read: async (page) => { visited.push(page); return { url: page, html: "" }; } });
+  assert.equal(visited[0], url);
+  assert.equal(co.key, "ashby:acme");
+  assert.deepEqual(co.lastJobs, jobs);
+});
+
+test("an explicit correction never selects another company's board or guesses an unknown id", () => {
+  const { companyForAdd } = require("../scripts/companies");
+  const state = seeded(), co = state.companies["ashby:acme"];
+  const other = observeCompany(state, job({ url: "https://jobs.lever.co/other", domain: "other.test" }), { now: initial });
+  const before = structuredClone(state);
+  const correct = (id) => companyForAdd(state, job().url, { "--id": id, "--website": "right.test" }, now);
+  assert.throws(() => correct("missing"), /Unknown company/);
+  assert.throws(() => correct(other.id), /already belongs/);
+  assert.deepEqual(state, before);
+  assert.equal(correct(co.id), co);
+  assert.equal(co.meta.domain, "right.test");
+  assert.equal(other.meta.domain, "other.test");
+});
+
+test("add skips another employer's board on a careers page without confirming or crediting it", async () => {
+  const { addCompany } = require("../scripts/companies");
+  const state = emptyState(), otherUrl = "https://jobs.lever.co/other";
+  const other = observeCompany(state, { company: "Elsewhere", url: otherUrl, domain: "elsewhere.test" }, { now: initial });
+  observeCompany(state, { company: "Elsewhere", url: otherUrl, domain: "wrong.test" }, { now: initial, firmId: "vc" });
+  const before = structuredClone(other), checked = [];
+  const co = await addCompany(state, "https://acme.test/careers", { "--name": "Acme", "--website": "acme.test" }, now, {
+    resolve: (target) => resolveCareers(target, { read: async (url) => ({
+      url, html: `<a href="${otherUrl}">Partner</a><a href="${job().url}">Jobs</a>`,
+    }) }),
+    fetchOne: async ({ key }) => { checked.push(key); return { ok: true, jobs: [] }; },
+  });
+  assert.deepEqual(state.companies[other.id], before);
+  assert.deepEqual(checked, ["ashby:acme"]);
+  assert.equal(state.companies[co.id].key, "ashby:acme");
+  assert.equal(co.meta.domain, "acme.test");
+});
+
+test("a verified board correction updates cached portfolio sites without reviving the old board", async () => {
+  const { addCompany } = require("../scripts/companies");
+  const state = seeded(), co = state.companies["ashby:acme"];
+  const site = { website: "acme.test", name: "Acme", firms: ["vc"], key: co.key, careersUrl: job().url, lastSeenAt: initial };
+  const otherUrl = "https://jobs.ashbyhq.com/subsidiary";
+  const other = observeCompany(state, job({ url: otherUrl }), { now: initial, firmId: "vc" });
+  const sibling = { ...site, website: "jobs.acme.test", key: other.key, careersUrl: otherUrl };
+  state.portfolio = { firms: {}, sites: { "acme.test": site, "jobs.acme.test": sibling } };
+  const url = "https://jobs.lever.co/acme-new";
+  const correct = (result) => addCompany(state, url, { "--id": co.id, "--website": "right.test" }, now, {
+    resolve: async () => assert.fail("an explicit board does not need discovery"),
+    fetchOne: async () => result,
+  });
+  const jobs = structuredClone(co.lastJobs);
+  await correct({ ok: false, reason: "timeout" });
+  assert.equal(site.key, "ashby:acme");
+  assert.equal(site.careersUrl, job().url);
+  assert.deepEqual(co.lastJobs, jobs);
+  assert.equal(co.repairError, "timeout");
+  await correct({ ok: true, jobs: [] });
+  assert.equal(co.key, "lever:acme-new");
+  assert.equal(co.repairError, null);
+  assert.equal(site.key, co.key);
+  assert.equal(site.careersUrl, url);
+  assert.equal(site.lastSeenAt, initial);
+  assert.equal(sibling.key, "ashby:subsidiary");
+  assert.equal(sibling.careersUrl, otherUrl);
+  assert.deepEqual(co.boardHistory, [{ key: "ashby:acme", changedAt: now }]);
+  const replay = await discoverPortfolios(state, { now, portfolios: {}, resolveLimit: 0 });
+  assert.equal(replay.admitted, 0);
+  assert.deepEqual(Object.keys(state.companies), [co.id, other.id]);
+  assert.equal(co.domainConflicts, undefined);
+});
+
+test("scheduled verification clears a manual timeout only for the board that succeeded", async () => {
+  const { addCompany } = require("../scripts/companies");
+  for (const [url, expected] of [["https://jobs.lever.co/replacement", "timeout"], [job().url, null]]) {
+    const state = seeded(), co = state.companies["ashby:acme"];
+    await addCompany(state, url, { "--id": co.id, "--website": "acme.test" }, initial, {
+      fetchOne: async () => ({ ok: false, reason: "timeout" }),
+    });
+    assert.equal(co.repairError, "timeout");
+    await refreshRegistry(state, () => {}, options());
+    assert.equal(co.lastSuccessAt, now);
+    assert.equal(co.repairError, expected);
+  }
+});
+
+test("refreshing one board preserves other failures from the same careers page", async () => {
+  const { addCompany } = require("../scripts/companies");
+  const state = seeded(), co = state.companies["ashby:acme"];
+  const urls = [job().url, "https://jobs.lever.co/replacement"];
+  await addCompany(state, "https://acme.test/careers", { "--id": co.id, "--website": "acme.test" }, initial, {
+    resolve: async () => ({ candidates: urls.map((url) => ({ ...detectAts(url), url })), errors: ["page unavailable"] }),
+    fetchOne: async ({ key }) => ({ ok: false, reason: key === co.key ? "timeout" : "not found" }),
+  });
+  assert.equal(co.repairError, "page unavailable; timeout; not found");
+  const saved = JSON.parse(JSON.stringify(state));
+  await refreshRegistry(saved, () => {}, options());
+  assert.equal(saved.companies[co.id].repairError, "page unavailable; not found");
+});
+
+test("a company subdomain agrees, but a lookalike suffix does not", () => {
+  const state = seeded(), co = state.companies["ashby:acme"];
+  co.careersUrl = null;
+  observeCompany(state, job({ domain: "https://Careers.Acme.test/jobs" }), { now, firmId: "vc" });
+  assert.equal(co.domainConflicts, undefined);
+  assert.equal(co.meta.domain, "acme.test");
+  assert.equal(co.careersUrl, job().url);
+  observeCompany(state, job({ domain: "notacme.test" }), { now, firmId: "vc" });
+  assert.deepEqual(co.domainConflicts.map((c) => c.domain), ["notacme.test"]);
+});
+
+test("correcting a website drops its subdomains but keeps external board URLs", () => {
+  const co = seeded().companies["ashby:acme"];
+  co.careersUrl = "https://jobs.eu.acme.test/openings";
+  confirmDomain(co, "right.test");
+  assert.equal(co.careersUrl, null);
+  co.careersUrl = job().url;
+  confirmDomain(co, "company.test");
+  assert.equal(co.careersUrl, job().url);
+});
+
+test("a maintainer's website replaces a wrong domain and settles its conflicts", () => {
+  const state = seeded(), co = state.companies["ashby:acme"];
+  co.careersUrl = "https://acme.test/careers";
+  observeCompany(state, job({ domain: "right.test" }), { now, firmId: "second" });
+  assert.equal(co.domainConflicts.length, 1);
+  confirmDomain(co, "https://www.right.test/about");
+  assert.equal(co.meta.domain, "right.test");
+  assert.equal(co.domainConflicts, undefined);
+  assert.equal(co.careersUrl, null, "a careers page on the wrong site goes with it");
+  assert.equal(co.key, "ashby:acme");
+  assert.throws(() => confirmDomain(co, "not a website"), /Not a website/);
+  assert.equal(co.meta.domain, "right.test");
+
+  co.careersUrl = job().url;
+  confirmDomain(co, "right.test");
+  assert.equal(co.careersUrl, job().url, "confirming the same site keeps the careers page");
+});
+
+test("a conflicting listing cannot replace the logo", () => {
+  const state = seeded(), co = state.companies["ashby:acme"];
+  observeCompany(state, job({ logo: "https://acme.test/logo.png" }), { now, firmId: "vc" });
+  observeCompany(state, job({ domain: "other.test", logo: "https://other.test/logo.png" }), { now, firmId: "second" });
+  assert.equal(co.meta.logo, "https://acme.test/logo.png");
+});
+
+test("a portfolio website that disagrees is recorded even when its investor is already credited", async () => {
+  const state = seeded(), co = state.companies["ashby:acme"];
+  state.portfolio = { firms: {}, sites: { "other.test": { website: "other.test", name: "Acme", firms: ["vc"],
+    key: co.key, careersUrl: "https://jobs.ashbyhq.com/acme", lastSeenAt: initial } } };
+  const run = () => discoverPortfolios(state, { now, portfolios: { vc: { portfolio: "https://www.vc.test/portfolio" } },
+    extractPortfolio: async () => [] });
+  await run(); await run();
+  assert.equal(co.meta.domain, "acme.test");
+  assert.equal(co.lastSeenAt, initial);
+  assert.deepEqual(co.domainConflicts, [
+    { domain: "other.test", firmId: "vc", sourceUrl: "https://vc.test", observedAt: initial },
+  ]);
+});
+
+test("cached listings stay settled until a fresh disagreement appears", async () => {
+  const state = seeded(), co = state.companies["ashby:acme"];
+  const site = (website) => ({ website, name: "Acme", firms: ["vc"], key: co.key,
+    careersUrl: job().url, lastSeenAt: initial });
+  state.portfolio = { firms: {}, sites: {
+    "jobs.acme.test": site("jobs.acme.test"), "other.test": site("other.test"),
+  } };
+  const run = (listings) => discoverPortfolios(state, { now, forceDiscovery: true,
+    portfolios: { vc: { portfolio: "https://vc.test/portfolio" } }, extractPortfolio: async () => listings });
+  await run([]);
+  assert.deepEqual(co.domainConflicts.map((c) => c.domain), ["other.test"]);
+  confirmDomain(co, "acme.test", initial);
+  await run([]);
+  assert.equal(co.domainConflicts, undefined);
+  // A new listing by one investor doesn't renew another investor's old evidence.
+  co.firms.push("second");
+  state.portfolio.sites["other.test"].firms.push("second");
+  await run([{ website: "other.test", name: "Acme" }]);
+  await run([]);
+  assert.deepEqual(co.domainConflicts, [
+    { domain: "other.test", firmId: "vc", sourceUrl: "https://vc.test", observedAt: now },
+  ]);
+});
+
+test("repair can start at a saved careers subdomain after a disagreement", async () => {
+  const state = seeded(), co = state.companies["ashby:acme"];
+  co.careersUrl = "https://jobs.acme.test/careers";
+  co.consecutiveFailures = 2;
+  observeCompany(state, job({ domain: "other.test" }), { now, firmId: "vc" });
+  let start;
+  await refreshRegistry(state, () => {}, options({
+    fetchAll: async () => new Map([[co.key, { ok: false, reason: "404" }]]),
+    resolveCareers: async (target) => { start = target.careersUrl; return { candidates: [] }; },
+  }));
+  assert.equal(start, "https://jobs.acme.test/careers");
+});
+
+test("a conflicting listing cannot supply a missing careers URL", () => {
+  const state = seeded(), co = state.companies["ashby:acme"];
+  co.careersUrl = null;
+  observeCompany(state, job({ domain: "other.test" }), { now, firmId: "vc" });
+  assert.equal(co.careersUrl, null);
+});
+
+test("repeated ATS failures never send repair to a conflicting portfolio domain", async () => {
+  const state = seeded(), co = state.companies["ashby:acme"];
+  co.consecutiveFailures = 2;
+  // A previously saved careers URL can point at the same unconfirmed site.
+  co.careersUrl = "https://jobs.other.test/careers";
+  const visited = [], checked = [];
+  const result = await refreshRegistry(state, () => {}, options({
+    forceDiscovery: true,
+    scrapeFirm: async () => ({ status: "ok", jobs: [job({ domain: "other.test", source: "board" })] }),
+    fetchAll: async () => new Map([[co.key, { ok: false, reason: "404" }]]),
+    resolveCareers: (company) => resolveCareers(company, { read: async (url) => {
+      visited.push(url);
+      return { url, html: url === "https://acme.test" ? "" : '<a href="https://jobs.lever.co/other">Jobs</a>' };
+    } }),
+    fetchCompany: async ({ key }) => { checked.push(key); return { ok: true, jobs: [] }; },
+  }));
+  assert.deepEqual(visited, ["https://acme.test"]);
+  assert.deepEqual(checked, []);
+  assert.equal(result.repair.attempted, 1);
+  assert.equal(result.repair.resolved, 0);
+  assert.equal(co.key, "ashby:acme");
+  assert.equal(co.lastJobs.length, 1);
+  assert.equal(result.firms.vc.jobs[0].domainConflicts, undefined);
+});
+
+test("an undisputed company can still use its external careers page on admission", async () => {
+  const url = "https://careers.example.test/acme";
+  let start;
+  await refreshRegistry(emptyState(), () => {}, options({
+    scrapeFirm: async () => ({ status: "ok", jobs: [job({ url, source: "board" })] }),
+    resolveCareers: async (co) => { start = co.careersUrl; return { candidates: [] }; },
+  }));
+  assert.equal(start, url);
+});
+
 test("repair starts on the third failure, validates a replacement and retains history", async () => {
   const state = seeded();
-  state.companies["ashby:acme"].consecutiveFailures = 2;
+  const co = state.companies["ashby:acme"];
+  co.consecutiveFailures = 2;
+  co.careersUrl = "https://acme.test/careers";
+  const site = { website: "acme.test", name: "Acme", firms: ["vc"], key: co.key, careersUrl: job().url };
+  state.portfolio = { firms: {}, sites: { "acme.test": site } };
+  observeCompany(state, job({ domain: "other.test" }), { now, firmId: "vc" });
   let checked;
   await refreshRegistry(state, () => {}, options({
     fetchAll: async () => new Map([["ashby:acme", { ok: false, reason: "404" }]]),
-    resolveCareers: async () => ({ candidates: [{ ats: "greenhouse", slug: "acme-new", url: "https://boards.greenhouse.io/acme-new" }], errors: [] }),
+    resolveCareers: (target) => resolveCareers(target, { read: async (url) => ({
+      url, html: url === co.careersUrl ? '<a href="https://boards.greenhouse.io/acme-new">Jobs</a>' : "",
+    }) }),
     fetchCompany: async (entry) => { checked = entry.key; return { ok: true, jobs: [] }; },
   }));
-  const co = state.companies["ashby:acme"];
   assert.equal(checked, "greenhouse:acme-new");
   assert.equal(co.key, checked);
   assert.equal(co.lastJobs.length, 0);
   assert.equal(co.consecutiveFailures, 0);
   assert.equal(co.boardHistory[0].key, "ashby:acme");
+  assert.equal(site.key, checked);
+  assert.equal(site.careersUrl, co.careersUrl);
 });
 
 test("failed replacement cannot overwrite jobs and repair has a weekly cooldown", async () => {
@@ -464,7 +787,9 @@ test("annual rupee pay stays comparable on the India feed only", async (t) => {
 
 test("repair can consolidate a new board already discovered for the same employer", async () => {
   const state = seeded();
-  observeCompany(state, job({ url: "https://jobs.lever.co/acme-new/j1" }), { now, firmId: "vc" });
+  const url = "https://jobs.lever.co/acme-new/j1";
+  observeCompany(state, job({ url }), { now, firmId: "vc" });
+  observeCompany(state, job({ url, domain: "other.test" }), { now, firmId: "second" });
   state.companies["ashby:acme"].consecutiveFailures = 2;
   await refreshRegistry(state, () => {}, options({
     fetchAll: async () => new Map([["ashby:acme", { ok: false, reason: "404" }], ["lever:acme-new", { ok: true, jobs: [] }]]),
@@ -472,7 +797,9 @@ test("repair can consolidate a new board already discovered for the same employe
     fetchCompany: async () => ({ ok: true, jobs: [] }),
   }));
   assert.equal(Object.keys(state.companies).length, 1);
-  assert.equal(state.companies["ashby:acme"].key, "lever:acme-new");
+  const co = state.companies["ashby:acme"];
+  assert.equal(co.key, "lever:acme-new");
+  assert.deepEqual(co.domainConflicts, [{ domain: "other.test", firmId: "second", sourceUrl: null, observedAt: now }]);
 });
 
 test("durable storage round-trips state, retains a previous snapshot, and never resets on denied/corrupt reads", async () => {
@@ -547,8 +874,14 @@ test("conditional refresh verifies saved rows, handles failures, then accepts a 
   assert.equal(failed.firms.vc.jobs[0].stale, true);
   assert.equal(co.lastSuccessAt, now);
 
+  const { addCompany } = require("../scripts/companies");
+  await addCompany(state, job().url, {}, "2026-10-03", {
+    fetchOne: async () => ({ ok: false, reason: "timeout" }),
+  });
+  assert.equal(co.repairError, "timeout");
   response = new Response(null, { status: 304 });
   const verified = await run("2026-10-04");
+  assert.equal(co.repairError, null);
   assert.equal(tag, '"v1"');
   assert.equal(verified.enrichment.unchanged, 1);
   assert.equal(verified.firms.vc.jobs[0].stale, false);

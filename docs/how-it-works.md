@@ -74,7 +74,27 @@ a filtered list can be shared; saved filters can be shared as a `?f=` link.
 1. **Discovery** (`scraper/registry-pipeline.js`): successful portfolio boards are
    revisited after seven days. Failed discovery retries after one day and keeps the
    previous successful observations. Company identity and investor memberships are
-   retained even when a portfolio stops mentioning the company.
+   retained even when a portfolio stops mentioning the company. A listing can fill
+   a missing company domain. A subdomain of the established site also counts as a
+   match. If a listing disagrees with an established domain, the registry
+   keeps the original and records the conflicting domain and source for review.
+   Automatic repair then starts only from the established site. Run
+   `node scripts/companies.js list` to see the sources under `domainConflicts`.
+   Use `add <careers-or-board-url> --website <website>` to replace the saved domain
+   and clear the company's conflicts. If the company has no board or its board changed,
+   run `node scripts/companies.js list --name "Example"` to find its ID even without
+   a conflict. Check the domain and board of each match, then pass `--id <company-id>`
+   to `add`. The command saves the supplied URL for retry. A replacement board must
+   return a successful response before it replaces the saved board and jobs.
+   Links to boards owned by other companies are skipped. To correct one of those
+   companies, supply its board URL or ID directly. After a verified board change,
+   cached portfolio sites follow the new board and retain their observation dates.
+   A fresh listing can reopen a conflict. Replaying the same cached listing cannot.
+   For scheduled runs, pause scheduling and let any active run finish before running
+   `node scripts/scraper-state.js restore`. Review and correct that snapshot locally,
+   then run `node scripts/scraper-state.js save` before resuming scheduled runs.
+   If another run wrote to S3 in the meantime, restore again and reapply the correction
+   before saving. Exporting the seed alone does not update the scheduled state.
 2. **Job refresh** (`scraper/ats.js`): saved Ashby, Greenhouse and Lever identifiers
    are fetched directly on every scheduled run. A successful empty response removes
    old jobs but retains the company. Failed or malformed responses retain jobs and

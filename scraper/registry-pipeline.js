@@ -3,7 +3,10 @@ const { scrapeFirm } = require("./scraper");
 const { fetchAll, fetchCompany } = require("./ats");
 const { dedupe, isBlockedCompany, companyCountry, inCountry, matchIndiaCity } = require("./match");
 const { resolveCareers } = require("./careers");
-const { DAY, DISCOVERY_INTERVAL, REPAIR_INTERVAL, due, ingestBoard, findCompany, atsEntry, compactBoardJobs } = require("./registry");
+const {
+  DAY, DISCOVERY_INTERVAL, REPAIR_INTERVAL, due, domainOf, onDomain, ingestBoard,
+  findCompany, recordDomainConflict, atsEntry, compactBoardJobs,
+} = require("./registry");
 const { INDIA_PORTFOLIOS, isIndianFirm } = require("./india");
 const { homepageOrigin, postingHomepage } = require("./homepage");
 const { discoverPortfolios } = require("./portfolio");
@@ -114,12 +117,49 @@ function recordSuccess(co, result, now, previousJobs = co.lastJobs) {
   markVerified(co, now);
 }
 
+// Keep the printable error for the CLI. A careers page can also have errors
+// unrelated to the board that a scheduled refresh will verify.
+function setRepairErrors(co, errors) {
+  co.repairError = errors.map(({ reason }) => reason).join("; ") || null;
+  if (errors.some(({ key }) => key)) co.repairFailures = errors;
+  else delete co.repairFailures;
+}
+
+// Keep cached portfolio links in sync with a verified board change. Otherwise
+// the next discovery run can admit the retired board as a separate company.
+function recordBoardSuccess(state, co, candidate, result, now) {
+  const key = `${candidate.ats}:${candidate.slug}`;
+  if (co.key && co.key !== key) {
+    (co.boardHistory ||= []).push({ key: co.key, changedAt: now });
+    for (const site of Object.values(state.portfolio?.sites || {})) {
+      if (site.key !== co.key) continue;
+      site.key = key;
+      site.careersUrl = candidate.url;
+    }
+  }
+  co.ats = candidate.ats; co.slug = candidate.slug; co.key = key; co.careersUrl = candidate.url;
+  setRepairErrors(co, []);
+  recordSuccess(co, result, now);
+}
+
 function markVerified(co, now) {
   co.lastSuccessAt = now;
   co.lastAtsSuccessAt = now;
   co.lastAttemptAt = now;
   co.consecutiveFailures = 0;
   co.lastError = null;
+  if (co.repairFailures) {
+    setRepairErrors(co, co.repairFailures.filter(({ key }) => key !== co.key));
+  }
+}
+
+function repairTarget(co) {
+  if (!co.domainConflicts?.length) return co;
+  // Resolution follows careersUrl first. After a disagreement, start only
+  // from the established site, including any saved careers page on that site.
+  const domain = domainOf(co.meta.domain);
+  const careersUrl = onDomain(domainOf(co.careersUrl), domain) ? co.careersUrl : null;
+  return { company: co.company, meta: { domain }, careersUrl };
 }
 
 async function refreshRegistry(state, onEvent = () => {}, options = {}) {
@@ -240,9 +280,10 @@ async function refreshRegistry(state, onEvent = () => {}, options = {}) {
     await bounded(repairs, 4, async (co) => {
       co.lastRepairAt = now;
       repair.attempted++;
+      let reason;
       try {
-        const found = await resolve(co);
-        let reason = found.errors?.join("; ") || "No supported careers board found";
+        const found = await resolve(repairTarget(co));
+        reason = found.errors?.join("; ") || "No supported careers board found";
         for (const candidate of found.candidates || []) {
           const key = `${candidate.ats}:${candidate.slug}`;
           if (co.key === key) continue; // already attempted above
@@ -258,18 +299,16 @@ async function refreshRegistry(state, onEvent = () => {}, options = {}) {
           if (existing) {
             co.firms = [...new Set([...co.firms, ...existing.firms])];
             co.sources = [...new Set([...co.sources, ...existing.sources])];
+            for (const conflict of existing.domainConflicts || []) recordDomainConflict(co, conflict);
             delete state.companies[existing.id];
           }
-          co.boardHistory = [...(co.boardHistory || []), ...(co.key ? [{ key: co.key, changedAt: now }] : [])];
-          co.ats = candidate.ats; co.slug = candidate.slug; co.key = key; co.careersUrl = candidate.url;
-          recordSuccess(co, result, now);
+          recordBoardSuccess(state, co, candidate, result, now);
           repair.resolved++;
-          co.repairError = null;
           return;
         }
-        co.repairError = reason;
-        repair.errors.push({ company: co.company, reason });
-      } catch (err) { co.repairError = err.message; repair.errors.push({ company: co.company, reason: err.message }); }
+      } catch (err) { reason = err.message; }
+      setRepairErrors(co, [{ reason }]);
+      repair.errors.push({ company: co.company, reason });
       onEvent("progress", { phase: "repair", done: repair.attempted, total: repairs.length, company: co.company });
     });
   }
@@ -334,4 +373,4 @@ async function refreshRegistry(state, onEvent = () => {}, options = {}) {
   onEvent("done", { scrapedAt: now, enrichment: results.enrichment, discovery, repair });
   return results;
 }
-module.exports = { refreshRegistry, recordSuccess, hqOf };
+module.exports = { refreshRegistry, recordSuccess, recordBoardSuccess, setRepairErrors, hqOf };

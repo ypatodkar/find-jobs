@@ -15,7 +15,7 @@
 const { INDIA_PORTFOLIOS } = require("./india");
 const { resolveCareers } = require("./careers");
 const { isSupported } = require("./ats");
-const { DAY, due, domainOf, observeCompany } = require("./registry");
+const { DAY, due, domainOf, onDomain, observeCompany, recordDomainConflict } = require("./registry");
 
 const PORTFOLIO_INTERVAL = 7 * DAY;
 const RESOLVE_INTERVAL = 30 * DAY;
@@ -254,6 +254,11 @@ async function discoverPortfolios(state, options = {}) {
         const site = (p.sites[c.website] ||= { website: c.website, name: c.name, firms: [], firstSeenAt: now });
         if (!site.firms.includes(id)) site.firms.push(id);
         if (!site.name && c.name) site.name = c.name;
+        // One investor relisting a shared site doesn't renew the others' evidence.
+        if (site.firms.length > 1) {
+          site.lastSeenByFirm ||= Object.fromEntries(site.firms.map((firm) => [firm, site.lastSeenAt || null]));
+          site.lastSeenByFirm[id] = now;
+        }
         site.lastSeenAt = now;
       }
       p.firms[id] = { lastDiscoveryAt: now, lastAttemptAt: now, lastError: null, companies: companies.length };
@@ -295,10 +300,17 @@ async function discoverPortfolios(state, options = {}) {
   for (const site of Object.values(p.sites)) {
     if (!site.key || !site.careersUrl) continue;
     const exists = Object.values(state.companies).find((co) => co.key === site.key);
-    if (exists && site.firms.every((id) => exists.firms.includes(id))) continue;
+    const domain = domainOf(site.website), known = domainOf(exists?.meta.domain);
     for (const firmId of site.firms) {
-      const host = domainOf(firms[firmId]?.portfolio);
-      observeCompany(state, { company: site.name, url: site.careersUrl, domain: site.website }, { firmId, sourceUrl: host ? `https://${host}` : null, now });
+      const host = domainOf(firms[firmId]?.portfolio), sourceUrl = host ? `https://${host}` : null;
+      if (!exists?.firms.includes(firmId)) {
+        observeCompany(state, { company: site.name, url: site.careersUrl, domain: site.website }, { firmId, sourceUrl, now });
+      } else if (domain && known && !onDomain(domain, known)) {
+        // A cached disagreement needs review unless a maintainer already settled it.
+        const observedAt = site.lastSeenByFirm ? site.lastSeenByFirm[firmId] : site.lastSeenAt;
+        if (exists.domainConfirmedAt && !(Date.parse(observedAt) > Date.parse(exists.domainConfirmedAt))) continue;
+        recordDomainConflict(exists, { domain, firmId, sourceUrl, observedAt: observedAt || site.lastResolvedAt || now });
+      }
     }
   }
   summary.admitted = Object.keys(state.companies).length - before;
