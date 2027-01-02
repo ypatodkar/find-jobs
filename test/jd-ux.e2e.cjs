@@ -155,12 +155,189 @@ async function checkPinnedCompany(page, header) {
   await header.press('Enter');
   assert.equal(await header.getAttribute('aria-expanded'), 'true', 'the same button reopens the company');
 }
+// A held response belongs to the account that sent it, even if the same job
+// card is still mounted under a different account when the response arrives.
+async function checkResumeAccountBoundary(browser, base) {
+  const accounts = ['A','B'].map(name => ({id:`fixture-${name}`,name:`Fixture ${name}`,email:`fixture-${name.toLowerCase()}@example.test`}));
+  const usage = {limit:10,remaining:0,canUnlock:true,bonus:5,resetsAt:Date.now()+3600000};
+  const dailyLimit = {status:429,json:{error:'Daily limit reached',code:'daily_limit',usage}};
+  const success = {json:{...result,usage:{...usage,remaining:3}}};
+  const noUnlock = {status:409,json:{error:'No more unlocks',code:'no_unlock',usage:{...usage,canUnlock:false}}};
+  const unlockError = {status:503,json:{error:'Feedback unavailable. Please try again.'}};
+  const unlockSuccess = {json:{usage:{...usage,remaining:5}}};
+  const failures = [];
+  const scenarios = [
+    ['late daily limit after switch', async h => {
+      const held = h.queue('/match',dailyLimit,true);
+      await h.run(); await held.started();
+      await h.switchAccount(); await held.finish();
+      // The stale write might not redraw the old card. Another job reads the same cache.
+      await h.page.locator('.job-title').nth(1).click(); await h.ready('B');
+      await h.noQuota(); assert.equal(h.posts.length,1);
+    }],
+    ['late unlock success after switch', async h => {
+      await h.limit();
+      const held = h.queue('/match/unlock',unlockSuccess,true);
+      await h.unlock(); await held.started();
+      await h.switchAccount(); await held.finish();
+      await h.noQuota(); assert.equal(h.posts.length,1,'old unlock must not analyze the new account’s resume');
+      await h.ready('B');
+    }],
+    ['late no_unlock after sign-out', async h => {
+      await h.limit();
+      const held = h.queue('/match/unlock',noUnlock,true);
+      await h.unlock(); await held.started();
+      await h.signOut(); await held.finish();
+      await h.noQuota(); assert.equal(h.posts.length,1);
+    }],
+    ['late unlock error after switch', async h => {
+      await h.limit();
+      const held = h.queue('/match/unlock',unlockError,true);
+      await h.unlock(); await held.started();
+      await h.switchAccount(); await h.limit(); await held.finish();
+      assert.equal(await h.card.getByText(unlockError.json.error,{exact:true}).count(),0);
+      assert.equal(await h.form.isVisible(),true,'new account keeps its own limit form');
+      assert.equal(h.posts.length,2);
+    }],
+    ['same-account unlock succeeds and retries', async h => {
+      await h.limit(); h.queue('/match/unlock',unlockSuccess); h.queue('/match',success);
+      await h.unlock(); await h.card.getByText('3 resume checks left today',{exact:true}).waitFor();
+      assert.equal(h.posts.length,2); assert.ok(h.posts.every(post=>post.resume_id==='r_A'));
+      assert.equal(await h.form.count(),0);
+    }],
+    ['same-account exhausted unlock stops retrying', async h => {
+      await h.limit(); h.queue('/match/unlock',noUnlock); await h.unlock();
+      await h.card.getByText("You've used all 10 resume checks for today.",{exact:true}).waitFor();
+      assert.equal(h.posts.length,1); assert.equal(await h.form.count(),0);
+    }],
+    ['same-account unlock error remains visible', async h => {
+      await h.limit(); h.queue('/match/unlock',unlockError); await h.unlock();
+      await h.card.getByText(unlockError.json.error,{exact:true}).waitFor();
+      assert.equal(h.posts.length,1); assert.equal(await h.form.isVisible(),true);
+    }],
+    ...[1440,390].map(width=>[`signed-out response hides prior usage at ${width}px`,async h => {
+      h.queue('/match',success); await h.run();
+      await h.card.getByText('3 resume checks left today',{exact:true}).waitFor();
+      h.queue('/match',{status:401,json:{error:'Sign in to use resume matching.'}}); await h.run();
+      await h.card.getByRole('button',{name:'Upload resume',exact:true}).waitFor();
+      await h.noQuota();
+      assert.ok(await h.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'account state fits the viewport');
+      await h.card.screenshot({path:path.join(artifactDir,`resume-account-signed-out-${width}.png`)});
+    },width]),
+  ];
+  for (const [name,scenario,width=1440] of scenarios) {
+    const page = await browser.newPage({viewport:{width,height:900},reducedMotion:'reduce',timezoneId:'America/New_York'});
+    page.setDefaultTimeout(8000);
+    // Observe when the page actually consumes a held response, not just when
+    // Playwright has sent it. Each held response carries a fixture-only ID.
+    await page.addInitScript(() => {
+      const fetch = window.fetch.bind(window);
+      const consumed = window.fixtureHeldResponses = new Set();
+      window.fetch = async (...args) => {
+        const response = await fetch(...args);
+        const id = response.headers.get('x-fixture-held-response');
+        if (id) {
+          const json = response.json.bind(response);
+          response.json = async (...args) => {
+            try { return await json(...args); }
+            finally { consumed.add(id); }
+          };
+        }
+        return response;
+      };
+    });
+    let account = accounts[0];
+    const replies = new Map(), posts = [], errors = [], releases = [];
+    page.on('pageerror', error=>errors.push(error.message));
+    const bound = async promise => {
+      let timer;
+      try {
+        return await Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Fixture response timed out')),8000);})]);
+      } finally { clearTimeout(timer); }
+    };
+    let heldId = 0;
+    const queue = (endpoint,response,hold=false) => {
+      const id = hold ? String(++heldId) : null;
+      if (hold) response = {...response,headers:{...response.headers,'x-fixture-held-response':id}};
+      let start, release, done;
+      const started = new Promise(resolve=>{start=resolve;});
+      const allowed = hold ? new Promise(resolve=>{release=resolve;}) : Promise.resolve();
+      const finished = new Promise(resolve=>{done=resolve;});
+      if (hold) releases.push(release);
+      const pending = replies.get(endpoint)||[];
+      pending.push({response,start,allowed,done}); replies.set(endpoint,pending);
+      return {started:()=>bound(started),finish:async()=>{
+        release(); await bound(finished);
+        await page.waitForFunction(id=>window.fixtureHeldResponses.has(id),id);
+        // Let the consuming async continuation and React draw.
+        await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+      }};
+    };
+    await page.route('**/*',async route => {
+      const url = new URL(route.request().url());
+      if (url.href==='https://accounts.google.com/gsi/client') return route.fulfill({contentType:'text/javascript',body:`window.google={accounts:{id:{initialize(options){window.fixtureCredential=options.callback},renderButton(host){const button=document.createElement('button');button.type='button';button.textContent='Continue with Google';button.onclick=()=>window.fixtureCredential({credential:'fixture-token'});host.replaceChildren(button)},disableAutoSelect(){}}}};`});
+      if (url.origin!==base) return route.abort();
+      if (url.pathname==='/api/auth/config') return route.fulfill({json:{clientId:'fixture-client'}});
+      if (url.pathname==='/api/auth/me') return route.fulfill({json:{account}});
+      if (url.pathname==='/api/auth/logout') { account=null; return route.fulfill({json:{ok:true}}); }
+      if (url.pathname==='/api/auth/google') { account=accounts[1]; return route.fulfill({json:{account,sync:{}}}); }
+      if (url.pathname==='/api/resumes') return route.fulfill({json:{resumes:account?[{id:`r_${account.id.slice(-1)}`,label:`${account.name} resume`}]:[]}});
+      if (url.pathname==='/api/match'&&route.request().method()==='GET') return route.fulfill({json:{match:null}});
+      if ((url.pathname==='/api/match'||url.pathname==='/api/match/unlock')&&route.request().method()==='POST') {
+        if (url.pathname==='/api/match') posts.push(route.request().postDataJSON());
+        const next = replies.get(url.pathname.slice(4))?.shift();
+        if (!next) { errors.push(`Unexpected ${url.pathname} request`); return route.fulfill({status:503,json:{error:'Unexpected fixture request'}}); }
+        next.start(); await next.allowed; await route.fulfill(next.response); next.done(); return;
+      }
+      return route.continue();
+    });
+    const card = page.locator('#detail-match');
+    const form = card.locator('[data-limit-form]');
+    const ready = async name => {
+      await card.locator('.resume-picker summary').filter({hasText:`Fixture ${name} resume`}).waitFor();
+      await page.waitForFunction(()=>document.querySelector('#detail-match [data-act="run"]')?.disabled===false);
+    };
+    const run = () => card.locator('[data-act="run"]').click();
+    const limit = async () => { queue('/match',dailyLimit); await run(); await form.waitFor(); };
+    const unlock = async () => {
+      await form.locator('label:has(input[value="4"])').click();
+      await form.locator('textarea').fill('The fixture can explain this result.');
+      await form.getByRole('button',{name:/Send feedback and unlock/}).click();
+    };
+    const noQuota = async () => {
+      assert.equal(await card.locator('.limit-box, .limit-left').count(),0,'no previous account allowance is rendered');
+      assert.equal(await card.getByText(unlockError.json.error,{exact:true}).count(),0);
+    };
+    const signOut = async () => {
+      await page.getByRole('button',{name:`Account: ${account.email}`,exact:true}).click();
+      await page.getByRole('menuitem',{name:'Sign out',exact:true}).click();
+      await card.getByRole('button',{name:'Upload resume',exact:true}).waitFor();
+    };
+    const switchAccount = async () => {
+      await signOut(); await page.locator('#account-signin').getByRole('button',{name:'Continue with Google',exact:true}).click(); await ready('B');
+    };
+    try {
+      await page.goto(base);
+      if (width<1100) await page.locator('.job-title').first().click();
+      await ready('A');
+      await scenario({page,card,form,queue,ready,run,limit,unlock,noQuota,signOut,switchAccount,posts});
+      assert.deepEqual(errors,[]);
+      console.log(`Resume account boundary passed: ${name}`);
+    } catch (error) {
+      failures.push(name); console.error(`Resume account boundary failed: ${name}`,error,errors);
+    } finally { releases.forEach(release=>release()); await page.close(); }
+  }
+  assert.deepEqual(failures,[],`${scenarios.length-failures.length}/${scenarios.length} resume account boundary scenarios passed`);
+}
+
 async function main(){
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
   const base=`http://127.0.0.1:${server.address().port}`;
   let browser;
   try {
-    browser=await chromium.launch({headless:true});
+    browser=await chromium.launch({headless:true,...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{})});
+    await checkResumeAccountBoundary(browser,base);
+    if(process.argv.includes('--resume-account-boundary')) return;
     const page=await browser.newPage({viewport:{width:1440,height:900},reducedMotion:'reduce'});
     // The resume dropdown in the description pane: a resume's own button, and the one chosen.
     const pick=(name)=>page.locator('#detail-match .resume-picker').getByRole('button',{name,exact:true});

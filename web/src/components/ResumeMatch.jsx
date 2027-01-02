@@ -333,6 +333,7 @@ export default function ResumeMatch({ job, paneRef, description }) {
       if (r && r.usage) cache.lastUsage = r.usage;
       cache.limitHit = null;
     } catch (err) {
+      if (identity !== cache.accountVersion) return;
       if (err.signedOut) patch.signedOut = true;
       else if (err.code === "daily_limit" && err.usage) { cache.limitHit = err.usage; patch.unlockError = null; }
       else patch.message = { kind: "error", text: err.message };
@@ -349,13 +350,16 @@ export default function ResumeMatch({ job, paneRef, description }) {
     const text = form.querySelector("textarea").value.trim();
     if (!rating) { update({ unlockError: "Choose a rating from 1 to 5." }); return; }
     if (text.length < 20) { update({ unlockError: "Please write at least 20 characters, so we know what to improve." }); return; }
+    const identity = cache.accountVersion;
     update({ busy: "unlocking", unlockError: null });
     try {
       const d = await call("/match/unlock", json("POST", { rating: Number(rating), message: text, job_id: job.job_id }));
+      if (identity !== cache.accountVersion) return;
       cache.lastUsage = d.usage; cache.limitHit = null;
       update({ busy: null });
       run();
     } catch (err) {
+      if (identity !== cache.accountVersion) return;
       const patch = { busy: null };
       if (err.code === "no_unlock" && err.usage) { cache.limitHit = { ...err.usage, canUnlock: false }; patch.unlockError = null; }
       else patch.unlockError = err.message;
@@ -783,7 +787,7 @@ export default function ResumeMatch({ job, paneRef, description }) {
               </Button>
             </form>
           ) : null}
-          {!limit && cache.lastUsage && cache.lastUsage.remaining <= 5
+          {account && !s.signedOut && !limit && cache.lastUsage && cache.lastUsage.remaining <= 5
             ? <p className="match-fine limit-left text-xs text-muted-foreground">{cache.lastUsage.remaining} resume check{cache.lastUsage.remaining === 1 ? "" : "s"} left today</p> : null}
           {message ? (
             <Alert variant={message.kind === "error" ? "destructive" : "default"} role="status" className={`match-msg ${message.kind}`}>
