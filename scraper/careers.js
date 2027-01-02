@@ -1,53 +1,17 @@
 // Follow actual careers links, rather than guessing ATS slugs from company names.
-const dns = require("node:dns/promises");
-const net = require("node:net");
 const { detectAts } = require("./ats");
+const { readPublicPage } = require("./public-page");
 const { domainOf } = require("./registry");
 
-function privateAddress(address) {
-  if (net.isIPv4(address)) {
-    const [a, b] = address.split(".").map(Number);
-    return a === 0 || a === 10 || a === 127 || a >= 224 || (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
-  }
-  // Public IPv6 unicast; reject loopback, link-local, private and mapped IPv4.
-  return !/^[23][0-9a-f]{3}:/i.test(address);
-}
-async function checkPublicUrl(raw) {
-  const url = new URL(raw);
-  if (!["https:", "http:"].includes(url.protocol) || url.username || url.password || (url.port && !["80", "443"].includes(url.port))) {
-    throw new Error("Careers discovery requires a public HTTP(S) URL");
-  }
-  const host = url.hostname.replace(/^\[|\]$/g, "");
-  const addresses = net.isIP(host) ? [{ address: host }] : await dns.lookup(host, { all: true });
-  if (!addresses.length || addresses.some(({ address }) => privateAddress(address))) throw new Error("Private careers URL rejected");
-  return url;
-}
 async function readPage(raw) {
-  let url = raw;
-  for (let redirects = 0; redirects < 5; redirects++) {
-    await checkPublicUrl(url);
-    const res = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(12000), headers: { "user-agent": "FindJobs-Careers/1.0", accept: "text/html" } });
-    if ([301, 302, 303, 307, 308].includes(res.status)) {
-      const location = res.headers.get("location");
-      await res.body?.cancel();
-      if (!location) throw new Error("Careers redirect missing location");
-      url = new URL(location, url).href;
-      // An ATS redirect already identifies the board; no need to download its UI.
-      if (detectAts(url)) return { url, html: "" };
-      continue;
-    }
-    if (!res.ok) { await res.body?.cancel(); throw new Error(`Careers HTTP ${res.status}`); }
-    const chunks = [];
-    let bytes = 0;
-    for await (const chunk of res.body) {
-      bytes += chunk.length;
-      if (bytes > 2 * 1024 * 1024) throw new Error("Careers page exceeds 2 MB");
-      chunks.push(chunk);
-    }
-    return { url, html: Buffer.concat(chunks).toString("utf8") };
-  }
-  throw new Error("Too many careers redirects");
+  const { status, url, body } = await readPublicPage(raw, {
+    headers: { "user-agent": "FindJobs-Careers/1.0", accept: "text/html" },
+    timeout: 12000, maxBytes: 2 * 1024 * 1024, redirects: 4,
+    // An ATS redirect already identifies the board; no need to download its UI.
+    stopAt: detectAts,
+  });
+  if (!body && !detectAts(url) && (status < 200 || status > 299)) throw new Error(`Careers HTTP ${status}`);
+  return { url, html: body };
 }
 
 function linksFrom(html, base) {
@@ -87,4 +51,4 @@ async function resolveCareers(company, { read = readPage } = {}) {
   }
   return { candidates: [...candidates.values()], errors };
 }
-module.exports = { resolveCareers, linksFrom, readPage, checkPublicUrl, privateAddress };
+module.exports = { resolveCareers, linksFrom, readPage };

@@ -15,6 +15,7 @@
 const { INDIA_PORTFOLIOS } = require("./india");
 const { resolveCareers } = require("./careers");
 const { isSupported } = require("./ats");
+const { readPublicPage } = require("./public-page");
 const { DAY, due, domainOf, observeCompany } = require("./registry");
 
 const PORTFOLIO_INTERVAL = 7 * DAY;
@@ -53,9 +54,7 @@ const decode = (s) => s.replace(/&amp;/g, "&").replace(/&#0?39;|&rsquo;|&#8217;/
 const tokens = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").split(" ").filter((t) => t.length >= 4);
 
 async function get(url, accept = "text/html,application/xhtml+xml") {
-  const res = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(15000), headers: { "user-agent": UA, accept } });
-  const body = res.ok ? (await res.text()).slice(0, 3_000_000) : (await res.body?.cancel(), "");
-  return { status: res.status, url: res.url, body };
+  return readPublicPage(url, { headers: { "user-agent": UA, accept }, totalTimeout: 15000, maxBytes: 3_000_000, truncate: true, redirects: 20 });
 }
 
 function anchors(html, base) {
