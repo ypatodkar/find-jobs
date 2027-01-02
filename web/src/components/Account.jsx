@@ -15,7 +15,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { closeResumeSignIn, onButtonThemeChange, renderGoogleButton, signOut, useAuth } from "../lib/auth.js";
+import { clearSignOutError, closeResumeSignIn, onButtonThemeChange, renderGoogleButton, signOut, useAuth } from "../lib/auth.js";
 import { Tip } from "./HeaderExtras.jsx";
 
 /**
@@ -65,7 +65,19 @@ function Face({ account, className }) {
  * Google's script cannot load, nothing.
  */
 export function AccountSlot() {
-  const { enabled, account } = useAuth();
+  const { enabled, account, signingOut, signOutError } = useAuth();
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  const handleOpenChange = (open) => {
+    setMenuOpen(open);
+    if (!open && signOutError) clearSignOutError();
+  };
+
+  const handleSignOut = (e) => {
+    // Keep the menu open while signing out so a failure stays visible with a retry action.
+    e.preventDefault();
+    signOut().then((ok) => { if (ok) setMenuOpen(false); });
+  };
 
   let body = null;
   if (enabled && !account) {
@@ -75,7 +87,7 @@ export function AccountSlot() {
     );
   } else if (enabled && account) {
     body = (
-      <DropdownMenu>
+      <DropdownMenu open={menuOpen} onOpenChange={handleOpenChange}>
         <Tip label={account.email}>
           <DropdownMenuTrigger asChild>
             <Button type="button" variant="ghost" size="icon-sm" className="account-face rounded-full" aria-label={`Account: ${account.email}`}>
@@ -94,9 +106,15 @@ export function AccountSlot() {
           <p className="account-note px-2 pb-2 text-xs leading-relaxed text-muted-foreground">
             Your resumes, scores, saved jobs, opened jobs and saved filters are kept on this account.
           </p>
+          {signOutError ? (
+            <Alert variant="destructive" className="account-signout-error mx-2 mb-2 w-auto px-2.5 py-2" role="alert">
+              <AlertDescription className="text-xs leading-snug">{signOutError}</AlertDescription>
+            </Alert>
+          ) : null}
           <DropdownMenuSeparator />
-          <DropdownMenuItem className="account-signout" id="account-signout" onSelect={signOut}>
-            <LogOutIcon aria-hidden="true" />Sign out
+          <DropdownMenuItem className="account-signout" id="account-signout" disabled={signingOut} onSelect={handleSignOut}>
+            <LogOutIcon aria-hidden="true" />
+            {signingOut ? "Signing out…" : signOutError ? "Try signing out again" : "Sign out"}
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>

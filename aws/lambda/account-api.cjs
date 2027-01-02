@@ -230,8 +230,14 @@ function createAccountApi({ getDescription, env = process.env }) {
     }
     if (route === "/api/auth/logout" && m === "POST") {
       await readBody(req);
-      await accountStore().signOut(sessionToken(req));
-      return [200, { ok: true }, { "set-cookie": sessionCookie(req, null) }];
+      const clearCookie = { "set-cookie": sessionCookie(req, null) };
+      try {
+        await accountStore().signOut(sessionToken(req));
+      } catch (err) {
+        console.error(`Sign-out session delete failed: ${err && err.message ? err.message : err}`);
+        return [500, { error: "Could not sign out right now. Please try again." }, clearCookie];
+      }
+      return [200, { ok: true }, clearCookie];
     }
 
     if (route === "/api/company-suggestions") {

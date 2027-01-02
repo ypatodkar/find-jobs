@@ -16,8 +16,8 @@ import { adoptName, visitorId } from "./visitor.js";
 const API = "api";
 const GSI = "https://accounts.google.com/gsi/client";
 
-// { ready, enabled, account, signInOpen, error }
-let state = { ready: false, enabled: false, account: null, signInOpen: false, error: "" };
+// { ready, enabled, account, signInOpen, error, signingOut, signOutError }
+let state = { ready: false, enabled: false, account: null, signInOpen: false, error: "", signingOut: false, signOutError: "" };
 const listeners = new Set();
 const accountListeners = new Set();
 function set(patch) {
@@ -39,11 +39,11 @@ export function useAuth() {
 }
 export const currentAccount = () => state.account;
 
-export async function call(path, init) {
+export async function call(path, init, fallbackError = "Sign-in is unavailable right now.") {
   const res = await fetch(API + path, { cache: "no-store", ...init });
   let data = null;
   try { data = await res.json(); } catch { /* handled below */ }
-  if (!res.ok) throw Object.assign(new Error((data && data.error) || "Sign-in is unavailable right now."), { status: res.status });
+  if (!res.ok) throw Object.assign(new Error((data && data.error) || fallbackError), { status: res.status });
   return data;
 }
 export const json = (method, body) => ({ method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -119,18 +119,37 @@ async function onCredential(credential) {
 
 function signedIn(account) {
   if (account && account.name) adoptName(account.name);
-  set({ account, signInOpen: account ? false : state.signInOpen, error: "" });
+  set({ account, signInOpen: account ? false : state.signInOpen, error: "", signingOut: false, signOutError: "" });
 }
 
+let signingOutInFlight = false;
 export async function signOut() {
-  try { await call("/auth/logout", json("POST", {})); } catch { /* the cookie is cleared either way */ }
-  try { if (window.google && window.google.accounts) window.google.accounts.id.disableAutoSelect(); } catch { /* fine */ }
-  set({ account: null });
+  if (signingOutInFlight) return false;
+  signingOutInFlight = true;
+  set({ signingOut: true, signOutError: "" });
+  try {
+    await call("/auth/logout", json("POST", {}), "Could not sign out right now. Please try again.");
+    try { if (typeof window !== "undefined" && window.google && window.google.accounts) window.google.accounts.id.disableAutoSelect(); } catch { /* fine */ }
+    set({ account: null, signingOut: false, signOutError: "" });
+    return true;
+  } catch (err) {
+    set({
+      signingOut: false,
+      signOutError: (err && err.message) || "Could not sign out right now. Please try again.",
+    });
+    return false;
+  } finally {
+    signingOutInFlight = false;
+  }
 }
 
-/** Sign-in is asked for only once the visitor chooses to upload a resume. */
+export const clearSignOutError = () => set({ signOutError: "" });
+
+/**
+ * Sign-in is asked for only once the visitor chooses to upload a resume. The account can
+ * still be set here: its session may have ended, for one after a sign-out that failed.
+ */
 export function requestResumeSignIn() {
-  if (state.account) return;
   set({ signInOpen: true, error: "" });
 }
 export const closeResumeSignIn = () => set({ signInOpen: false, error: "" });
