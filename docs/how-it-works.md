@@ -152,6 +152,10 @@ against a job's description. Each account gets a daily number of checks. Keeping
 original file as well (in a private S3 bucket) is on only for browsers that have
 visited with `?upload=files`, while it is tried out.
 
+What someone opens or saves while signed out joins the account they sign in to. From
+then on the browser's copy is that account's (`web/src/lib/owner.js`), and it is cleared
+when they sign out or the session ends, so accounts sharing a computer stay separate.
+
 Clicks, likes, feedback and saved-filter reports go to the same Lambda's analytics
 routes and Postgres. `node scripts/stats.js` reports on them (it reads the database
 credentials from the Lambda's configuration, so it runs from an allowed IP).

@@ -27,8 +27,10 @@ const emit = () => listeners.forEach((fn) => fn());
 // `fromSync` marks a write that came from a signed-in account; every other write is
 // announced as "presets-change" for auth.js to copy to the account.
 function write(fromSync) {
-  if (persistent) {
-    try { localStorage.setItem(KEY, JSON.stringify(items)); } catch { persistent = false; }
+  // An empty list is always written: it fits when storage is full, and signing out must
+  // not leave an earlier list behind.
+  if (persistent || !items.length) {
+    try { localStorage.setItem(KEY, JSON.stringify(items)); persistent = true; } catch { persistent = false; }
   }
   try { dispatchEvent(new CustomEvent(fromSync ? "presets-sync" : "presets-change")); } catch { /* no DOM */ }
   emit();

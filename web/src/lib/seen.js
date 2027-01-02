@@ -63,6 +63,8 @@ export const seenStore = {
     }
     if (changed) save(next);
   },
+  /** Forget everything, when the history belongs to an account that signed out. */
+  clear() { save({}); },
 };
 
 /** The opened set as a plain object; a new object whenever it changes. */
